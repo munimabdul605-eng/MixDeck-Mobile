@@ -21,6 +21,9 @@ import id.mixdeck.app.model.DockTab
 import id.mixdeck.app.model.FxTab
 import id.mixdeck.app.model.MixerUiState
 import id.mixdeck.app.model.ReverbType
+import id.mixdeck.app.model.UpdateState
+import id.mixdeck.app.model.UpdateStatus
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -118,7 +121,13 @@ class MixDeckUiLayoutTest {
                 onRefreshDevices = { events.add("refresh_dev") },
                 onSelectInput = { id -> state = state.copy(selectedInputDeviceId = id) },
                 onSelectOutput = { id -> state = state.copy(selectedOutputDeviceId = id) },
-                onClearStatusNotice = { state = state.copy(statusNotice = null) }
+                onClearStatusNotice = { state = state.copy(statusNotice = null) },
+                onCheckAppUpdate = { events.add("check_update") },
+                onDownloadAppUpdate = { events.add("download_update") },
+                onInstallAppUpdate = { p -> events.add("install_update_$p") },
+                onDismissUpdateError = {
+                    state = state.copy(appUpdate = state.appUpdate.copy(status = UpdateStatus.IDLE, errorMessage = null))
+                }
             )
         }
         return { state } to { events.toList() }
@@ -244,6 +253,11 @@ class MixDeckUiLayoutTest {
         composeRule.onNodeWithText("Oboe Audio Engine").assertIsDisplayed()
         composeRule.onNodeWithTag("card_app_capture").assertIsDisplayed()
         composeRule.onNodeWithTag("usb_empty_notice").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("card_app_update").performScrollTo().assertIsDisplayed()
+        val checkUpdateBtn = composeRule.onNodeWithTag("btn_check_update").performScrollTo().assertDisplayedWithDebug("btn_check_update")
+        assertTrue("btn_check_update right=${checkUpdateBtn.getUnclippedBoundsInRoot().right} > $screenW", checkUpdateBtn.getUnclippedBoundsInRoot().right.value <= screenW + 1f)
+        checkUpdateBtn.tapVerified("btn_check_update")
+        assertTrue(getEvents().contains("check_update"))
     }
 
     private fun SemanticsNodeInteraction.tapVerified(label: String): SemanticsNodeInteraction {
@@ -288,5 +302,34 @@ class MixDeckUiLayoutTest {
     @Config(sdk = [34], qualifiers = "w800dp-h360dp-land-xhdpi")
     fun landscapeMobile_800x360_FadersPadsAndEasyModeFitCleanly() {
         assertShellAndAllScreens(screenW = 800f, screenH = 360f, minFaderH = 85f, minPadH = 44f)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h640dp-xhdpi")
+    fun compactMobile_320x640_TopBarUpdateChipAndCardFitCleanly() {
+        val (getState, getEvents) = mountApp(
+            MixerUiState(
+                activeTab = DockTab.AUDIO,
+                appUpdate = UpdateState(
+                    status = UpdateStatus.AVAILABLE,
+                    availableVersion = "1.2.0",
+                    downloadUrl = "https://github.com/munimabdul605-eng/MixDeck-Mobile/releases/download/v1.2.0/MixDeck-v1.2.0.apk",
+                    apkSizeBytes = 19_000_000L,
+                    releaseNotes = "Stabilitas output USB Mixer."
+                )
+            )
+        )
+        composeRule.waitForIdle()
+        val updChip = composeRule.onNodeWithTag("btn_top_update").assertDisplayedWithDebug("btn_top_update")
+        val engBtn = composeRule.onNodeWithTag("btn_engine_toggle").assertDisplayedWithDebug("btn_engine_toggle")
+        val stopBtn = composeRule.onNodeWithTag("btn_stop_all").assertDisplayedWithDebug("btn_stop_all")
+        assertTrue(updChip.getUnclippedBoundsInRoot().right.value <= engBtn.getUnclippedBoundsInRoot().left.value + 1f)
+        assertTrue(stopBtn.getUnclippedBoundsInRoot().right.value <= 321f)
+
+        val dlBtn = composeRule.onNodeWithTag("btn_download_update").performScrollTo().assertDisplayedWithDebug("btn_download_update")
+        assertTrue(dlBtn.getUnclippedBoundsInRoot().right.value <= 321f)
+        dlBtn.tapVerified("btn_download_update")
+        assertTrue(getEvents().contains("download_update"))
+        assertEquals(DockTab.AUDIO, getState().activeTab)
     }
 }

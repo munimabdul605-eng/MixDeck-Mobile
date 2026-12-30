@@ -56,13 +56,16 @@ import id.mixdeck.app.ui.screens.WebPlayerScreen
 import id.mixdeck.app.ui.screens.WebViewHolder
 import id.mixdeck.app.ui.theme.MixDeckColors
 import id.mixdeck.app.ui.theme.MixDeckTheme
+import id.mixdeck.app.update.AppUpdateHelper
 import id.mixdeck.app.viewmodel.MixerViewModel
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MixerViewModel by viewModels()
     private val webViewHolder = WebViewHolder()
     private var pendingPadImportIdx: Int? = null
+    private var pendingInstallApkPath: String? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -170,9 +173,29 @@ class MainActivity : ComponentActivity() {
                 onRefreshDevices = viewModel::refreshAudioDevices,
                 onSelectInput = viewModel::selectInputDevice,
                 onSelectOutput = viewModel::selectOutputDevice,
-                onClearStatusNotice = viewModel::clearStatusNotice
+                onClearStatusNotice = viewModel::clearStatusNotice,
+                onCheckAppUpdate = { viewModel.checkAppUpdate(userInitiated = true) },
+                onDownloadAppUpdate = viewModel::downloadAppUpdate,
+                onInstallAppUpdate = { path -> installDownloadedApk(path) },
+                onDismissUpdateError = viewModel::dismissAppUpdateError
             )
         }
+    }
+
+    private fun installDownloadedApk(apkPath: String) {
+        val apkFile = File(apkPath)
+        if (!apkFile.exists()) {
+            viewModel.showStatusNotice("File APK update tidak ditemukan. Silakan unduh ulang.")
+            return
+        }
+        if (!AppUpdateHelper.canInstallPackages(this)) {
+            pendingInstallApkPath = apkPath
+            viewModel.showStatusNotice("Aktifkan izin pasang aplikasi untuk MixDeck, lalu kembali ke aplikasi.")
+            startActivity(AppUpdateHelper.buildUnknownSourcesIntent(this))
+            return
+        }
+        pendingInstallApkPath = null
+        startActivity(AppUpdateHelper.buildInstallApkIntent(this, apkFile))
     }
 
     private fun toggleAppCapture(state: MixerUiState) {
@@ -217,6 +240,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshInstalledMusicApps()
+        val pendingPath = pendingInstallApkPath
+        if (pendingPath != null && AppUpdateHelper.canInstallPackages(this)) {
+            pendingInstallApkPath = null
+            val apkFile = File(pendingPath)
+            if (apkFile.exists()) {
+                startActivity(AppUpdateHelper.buildInstallApkIntent(this, apkFile))
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -279,7 +310,11 @@ fun MixDeckAppContent(
     onRefreshDevices: () -> Unit,
     onSelectInput: (Int) -> Unit,
     onSelectOutput: (Int) -> Unit,
-    onClearStatusNotice: () -> Unit
+    onClearStatusNotice: () -> Unit,
+    onCheckAppUpdate: () -> Unit = {},
+    onDownloadAppUpdate: () -> Unit = {},
+    onInstallAppUpdate: (String) -> Unit = {},
+    onDismissUpdateError: () -> Unit = {}
 ) {
     MixDeckTheme {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -295,7 +330,9 @@ fun MixDeckAppContent(
                     TopConsoleBar(
                         telemetry = state.telemetry,
                         onToggleEngine = onToggleEngine,
-                        onStopAll = onStopAllPads
+                        onStopAll = onStopAllPads,
+                        updateState = state.appUpdate,
+                        onOpenUpdates = { onSelectTab(DockTab.AUDIO) }
                     )
                 }
             },
@@ -385,7 +422,11 @@ fun MixDeckAppContent(
                         onSelectInput = onSelectInput,
                         onSelectOutput = onSelectOutput,
                         onOpenKitManager = { onSetShowKitManager(true) },
-                        onOpenPresets = { onSetShowPresetSheet(true) }
+                        onOpenPresets = { onSetShowPresetSheet(true) },
+                        onCheckAppUpdate = onCheckAppUpdate,
+                        onDownloadAppUpdate = onDownloadAppUpdate,
+                        onInstallAppUpdate = onInstallAppUpdate,
+                        onDismissUpdateError = onDismissUpdateError
                     )
                 }
 

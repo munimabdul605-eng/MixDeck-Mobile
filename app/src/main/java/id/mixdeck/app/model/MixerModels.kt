@@ -207,6 +207,28 @@ data class MixerPreset(
     val fileName: String? = null
 )
 
+enum class UpdateStatus {
+    IDLE,
+    CHECKING,
+    UP_TO_DATE,
+    AVAILABLE,
+    DOWNLOADING,
+    READY_TO_INSTALL,
+    ERROR
+}
+
+data class UpdateState(
+    val status: UpdateStatus = UpdateStatus.IDLE,
+    val availableVersion: String? = null,
+    val downloadUrl: String? = null,
+    val apkSizeBytes: Long = 0L,
+    val expectedSha256: String? = null,
+    val releaseNotes: String = "",
+    val downloadProgress: Int = 0,
+    val downloadedApkPath: String? = null,
+    val errorMessage: String? = null
+)
+
 data class MixerUiState(
     val activeTab: DockTab = DockTab.MIXER,
     val selectedPadBank: Int = 0,
@@ -239,7 +261,8 @@ data class MixerUiState(
     val editingChannelFx: Pair<ChannelId, FxTab>? = null,
     val editingPadIndex: Int? = null,
     val showKitManager: Boolean = false,
-    val statusNotice: String? = null
+    val statusNotice: String? = null,
+    val appUpdate: UpdateState = UpdateState()
 )
 
 fun defaultChannels(): List<ChannelState> = listOf(

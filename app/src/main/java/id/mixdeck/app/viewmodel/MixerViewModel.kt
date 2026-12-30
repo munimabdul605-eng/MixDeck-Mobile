@@ -5,6 +5,7 @@ import android.media.AudioDeviceCallback
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import id.mixdeck.app.BuildConfig
 import id.mixdeck.app.audio.AppCaptureStateHolder
 import id.mixdeck.app.audio.AudioDecoder
 import id.mixdeck.app.audio.AudioDeviceHelper
@@ -28,11 +29,18 @@ import id.mixdeck.app.model.MixerUiState
 import id.mixdeck.app.model.PadColorPreset
 import id.mixdeck.app.model.PadPlayMode
 import id.mixdeck.app.model.PadState
+import id.mixdeck.app.model.UpdateStatus
+import id.mixdeck.app.model.UpdateState
 import id.mixdeck.app.model.WebBookmark
 import id.mixdeck.app.model.defaultBookmarks
 import id.mixdeck.app.model.defaultChannels
 import id.mixdeck.app.model.defaultControlKeys
 import id.mixdeck.app.model.defaultPads
+import id.mixdeck.app.update.AppReleaseInfo
+import id.mixdeck.app.update.AppUpdateClient
+import id.mixdeck.app.update.AppUpdateHelper
+import id.mixdeck.app.update.GitHubAppUpdateClient
+import id.mixdeck.app.update.UpdateCheckResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -48,16 +56,18 @@ import java.io.File
 class MixerViewModel internal constructor(
     app: Application,
     private val engine: AudioEngineGateway,
-    autoInit: Boolean
+    autoInit: Boolean,
+    private val updateClient: AppUpdateClient = GitHubAppUpdateClient()
 ) : AndroidViewModel(app) {
 
-    constructor(app: Application) : this(app, NativeAudioEngineGateway, true)
+    constructor(app: Application) : this(app, NativeAudioEngineGateway, true, GitHubAppUpdateClient())
 
     private val repo = KitRepository(app.filesDir)
     private val _uiState = MutableStateFlow(MixerUiState())
     val uiState: StateFlow<MixerUiState> = _uiState.asStateFlow()
 
     private var telemetryJob: Job? = null
+    private var updateJob: Job? = null
     private var deviceCallback: AudioDeviceCallback? = null
     private val telemetryBuffer = FloatArray(63)
 
@@ -103,6 +113,7 @@ class MixerViewModel internal constructor(
         deviceCallback = AudioDeviceHelper.registerCallback(ctx) { refreshAudioDevices() }
         syncAllToNative()
         reloadPersistedPadSamples()
+        checkAppUpdate(userInitiated = false)
     }
 
     fun refreshAudioDevices() {
@@ -795,6 +806,145 @@ class MixerViewModel internal constructor(
         engine.setChannelReverb(i, ch.reverbEnabled, ch.reverbType.code, ch.reverbRoom, ch.reverbDamp, ch.reverbWet)
         engine.setChannelDelay(i, ch.delayEnabled, ch.delayTimeMs, ch.delayFeedback, ch.delayPingPong, ch.delayWet)
     }
+
+    fun showStatusNotice(message: String) {
+        _uiState.update { it.copy(statusNotice = message) }
+    }
+
+    fun checkAppUpdate(userInitiated: Boolean = true) {
+        val currentStatus = _uiState.value.appUpdate.status
+        if (currentStatus == UpdateStatus.CHECKING || currentStatus == UpdateStatus.DOWNLOADING) {
+            return
+        }
+        updateJob?.cancel()
+        if (userInitiated) {
+            _uiState.update {
+                it.copy(
+                    appUpdate = it.appUpdate.copy(
+                        status = UpdateStatus.CHECKING,
+                        errorMessage = null
+                    )
+                )
+            }
+        }
+        updateJob = viewModelScope.launch {
+            when (val res = updateClient.checkLatest(BuildConfig.VERSION_NAME)) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    val rel = res.release
+                    val existingFile = File(updatesDir(), "MixDeck-v${rel.versionName}.apk")
+                    val cachedReady = existingFile.exists() && existingFile.length() > 0L &&
+                        (rel.expectedSha256.isNullOrBlank() ||
+                            AppUpdateHelper.computeSha256(existingFile).equals(rel.expectedSha256, ignoreCase = true))
+                    _uiState.update {
+                        it.copy(
+                            appUpdate = UpdateState(
+                                status = if (cachedReady) UpdateStatus.READY_TO_INSTALL else UpdateStatus.AVAILABLE,
+                                availableVersion = rel.versionName,
+                                downloadUrl = rel.downloadUrl,
+                                apkSizeBytes = rel.apkSizeBytes,
+                                expectedSha256 = rel.expectedSha256,
+                                releaseNotes = rel.releaseNotes,
+                                downloadProgress = if (cachedReady) 100 else 0,
+                                downloadedApkPath = if (cachedReady) existingFile.absolutePath else null
+                            )
+                        )
+                    }
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    if (userInitiated) {
+                        _uiState.update {
+                            it.copy(appUpdate = UpdateState(status = UpdateStatus.UP_TO_DATE))
+                        }
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    if (userInitiated) {
+                        _uiState.update {
+                            it.copy(
+                                appUpdate = UpdateState(
+                                    status = UpdateStatus.ERROR,
+                                    errorMessage = res.message
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun downloadAppUpdate() {
+        val upd = _uiState.value.appUpdate
+        val ver = upd.availableVersion ?: return
+        val url = upd.downloadUrl ?: return
+        if (upd.status == UpdateStatus.DOWNLOADING) return
+
+        val release = AppReleaseInfo(
+            versionName = ver,
+            tagName = "v$ver",
+            downloadUrl = url,
+            apkSizeBytes = upd.apkSizeBytes,
+            expectedSha256 = upd.expectedSha256,
+            releaseNotes = upd.releaseNotes,
+            htmlUrl = ""
+        )
+        val targetFile = File(updatesDir(), "MixDeck-v$ver.apk")
+        updateJob?.cancel()
+        _uiState.update {
+            it.copy(
+                appUpdate = it.appUpdate.copy(
+                    status = UpdateStatus.DOWNLOADING,
+                    downloadProgress = 0,
+                    errorMessage = null
+                )
+            )
+        }
+        updateJob = viewModelScope.launch {
+            val result = updateClient.downloadApk(release, targetFile) { pct ->
+                _uiState.update {
+                    it.copy(appUpdate = it.appUpdate.copy(downloadProgress = pct))
+                }
+            }
+            result.fold(
+                onSuccess = { downloaded ->
+                    _uiState.update {
+                        it.copy(
+                            appUpdate = it.appUpdate.copy(
+                                status = UpdateStatus.READY_TO_INSTALL,
+                                downloadProgress = 100,
+                                downloadedApkPath = downloaded.absolutePath,
+                                errorMessage = null
+                            )
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            appUpdate = it.appUpdate.copy(
+                                status = UpdateStatus.ERROR,
+                                errorMessage = err.message ?: "Download APK gagal."
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun dismissAppUpdateError() {
+        _uiState.update {
+            val prev = it.appUpdate
+            it.copy(
+                appUpdate = prev.copy(
+                    status = if (prev.downloadUrl != null) UpdateStatus.AVAILABLE else UpdateStatus.IDLE,
+                    errorMessage = null
+                )
+            )
+        }
+    }
+
+    private fun updatesDir(): File = File(getApplication<Application>().cacheDir, "updates")
 
     private fun persistCurrentSession() {
         val st = _uiState.value

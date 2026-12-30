@@ -11,8 +11,14 @@ import id.mixdeck.app.model.ChannelMeterData
 import id.mixdeck.app.model.DockTab
 import id.mixdeck.app.model.PadPlayMode
 import id.mixdeck.app.model.ReverbType
+import id.mixdeck.app.model.UpdateStatus
 import id.mixdeck.app.model.builtInMixerPresets
+import id.mixdeck.app.update.AppReleaseInfo
+import id.mixdeck.app.update.AppUpdateClient
+import id.mixdeck.app.update.AppUpdateHelper
+import id.mixdeck.app.update.UpdateCheckResult
 import id.mixdeck.app.viewmodel.MixerViewModel
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -215,5 +221,83 @@ class MixerViewModelTest {
 
         vm.deleteCustomPreset(saved.fileName!!)
         assertFalse(vm.uiState.value.customPresets.any { it.name == "Live Ku" })
+    }
+
+    @Test
+    fun appUpdateFlowTransitionsAvailableDownloadingAndReadyToInstall() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val fakeClient = object : AppUpdateClient {
+            var nextCheck: UpdateCheckResult = UpdateCheckResult.UpToDate("1.1.0")
+            var failDownload: Boolean = false
+
+            override suspend fun checkLatest(currentVersion: String): UpdateCheckResult = nextCheck
+
+            override suspend fun downloadApk(
+                release: AppReleaseInfo,
+                targetFile: File,
+                onProgress: (Int) -> Unit
+            ): Result<File> {
+                if (failDownload) {
+                    return Result.failure(IllegalStateException("Network lost"))
+                }
+                onProgress(50)
+                targetFile.parentFile?.mkdirs()
+                targetFile.writeText("fake-apk-payload")
+                onProgress(100)
+                return Result.success(targetFile)
+            }
+        }
+
+        val updaterVm = MixerViewModel(app, fakeEngine, autoInit = false, updateClient = fakeClient)
+
+        // Silent startup check when up-to-date stays IDLE
+        updaterVm.checkAppUpdate(userInitiated = false)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(UpdateStatus.IDLE, updaterVm.uiState.value.appUpdate.status)
+
+        // Manual check when up-to-date shows UP_TO_DATE
+        updaterVm.checkAppUpdate(userInitiated = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(UpdateStatus.UP_TO_DATE, updaterVm.uiState.value.appUpdate.status)
+
+        // Release available -> Download -> READY_TO_INSTALL
+        val release = AppReleaseInfo(
+            versionName = "1.2.0",
+            tagName = "v1.2.0",
+            downloadUrl = "https://github.com/munimabdul605-eng/MixDeck-Mobile/releases/download/v1.2.0/MixDeck-v1.2.0.apk",
+            apkSizeBytes = 1024L,
+            expectedSha256 = null,
+            releaseNotes = "Stabilisasi USB Mixer",
+            htmlUrl = "https://github.com/munimabdul605-eng/MixDeck-Mobile/releases/tag/v1.2.0"
+        )
+        fakeClient.nextCheck = UpdateCheckResult.UpdateAvailable(release)
+        updaterVm.checkAppUpdate(userInitiated = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(UpdateStatus.AVAILABLE, updaterVm.uiState.value.appUpdate.status)
+        assertEquals("1.2.0", updaterVm.uiState.value.appUpdate.availableVersion)
+
+        updaterVm.downloadAppUpdate()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(UpdateStatus.READY_TO_INSTALL, updaterVm.uiState.value.appUpdate.status)
+        assertEquals(100, updaterVm.uiState.value.appUpdate.downloadProgress)
+        val apkPath = updaterVm.uiState.value.appUpdate.downloadedApkPath
+        assertTrue(apkPath != null && File(apkPath).exists())
+
+        // Subsequent check finds verified cached APK on disk and goes straight to READY_TO_INSTALL
+        val cachedSha = AppUpdateHelper.computeSha256(File(apkPath!!))
+        fakeClient.nextCheck = UpdateCheckResult.UpdateAvailable(release.copy(expectedSha256 = cachedSha))
+        updaterVm.checkAppUpdate(userInitiated = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(UpdateStatus.READY_TO_INSTALL, updaterVm.uiState.value.appUpdate.status)
+
+        File(apkPath).delete()
+
+        // Error & dismiss behavior
+        fakeClient.nextCheck = UpdateCheckResult.Error("Timeout")
+        updaterVm.checkAppUpdate(userInitiated = true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(UpdateStatus.ERROR, updaterVm.uiState.value.appUpdate.status)
+        updaterVm.dismissAppUpdateError()
+        assertEquals(UpdateStatus.IDLE, updaterVm.uiState.value.appUpdate.status)
     }
 }

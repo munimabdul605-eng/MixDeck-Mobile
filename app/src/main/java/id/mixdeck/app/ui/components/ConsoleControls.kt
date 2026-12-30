@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SettingsInputComponent
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -66,6 +67,8 @@ import androidx.compose.ui.unit.sp
 import id.mixdeck.app.model.ChannelMeterData
 import id.mixdeck.app.model.DockTab
 import id.mixdeck.app.model.EngineTelemetry
+import id.mixdeck.app.model.UpdateState
+import id.mixdeck.app.model.UpdateStatus
 import id.mixdeck.app.model.MixerMath
 import id.mixdeck.app.ui.theme.MixDeckColors
 import id.mixdeck.app.ui.theme.TabularReadoutStyle
@@ -74,7 +77,9 @@ import id.mixdeck.app.ui.theme.TabularReadoutStyle
 fun TopConsoleBar(
     telemetry: EngineTelemetry,
     onToggleEngine: () -> Unit,
-    onStopAll: () -> Unit
+    onStopAll: () -> Unit,
+    updateState: UpdateState = UpdateState(),
+    onOpenUpdates: () -> Unit = {}
 ) {
     val cfg = LocalConfiguration.current
     val isShortLandscape = cfg.screenHeightDp < 500
@@ -152,8 +157,53 @@ fun TopConsoleBar(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompactPhone) 4.dp else 6.dp)
                 ) {
+                    if (
+                        updateState.status == UpdateStatus.AVAILABLE ||
+                        updateState.status == UpdateStatus.DOWNLOADING ||
+                        updateState.status == UpdateStatus.READY_TO_INSTALL
+                    ) {
+                        val isReady = updateState.status == UpdateStatus.READY_TO_INSTALL
+                        val chipBg = if (isReady) MixDeckColors.MeterGreen else MixDeckColors.StripSurface
+                        val chipFg = if (isReady) MixDeckColors.ConsoleGround else MixDeckColors.AccentAmber
+                        val chipBorder = if (isReady) MixDeckColors.MeterGreen else MixDeckColors.AccentAmber
+                        Button(
+                            onClick = onOpenUpdates,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = chipBg,
+                                contentColor = chipFg
+                            ),
+                            border = BorderStroke(1.dp, chipBorder),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(
+                                horizontal = if (isCompactPhone) 6.dp else 8.dp,
+                                vertical = 0.dp
+                            ),
+                            modifier = Modifier
+                                .height(btnHeight)
+                                .testTag("btn_top_update")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdateAlt,
+                                contentDescription = "Pembaruan Aplikasi",
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = when (updateState.status) {
+                                    UpdateStatus.READY_TO_INSTALL -> if (isCompactPhone) "INST" else "PASANG"
+                                    UpdateStatus.DOWNLOADING -> "${updateState.downloadProgress}%"
+                                    else -> "UPD"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
                     Button(
                         onClick = onToggleEngine,
                         colors = ButtonDefaults.buttonColors(

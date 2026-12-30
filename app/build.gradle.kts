@@ -13,8 +13,9 @@ android {
         applicationId = "id.mixdeck.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+        buildConfigField("String", "UPDATE_REPO", "\"munimabdul605-eng/MixDeck-Mobile\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -30,9 +31,30 @@ android {
         }
     }
 
+    signingConfigs {
+        val storePath = providers.gradleProperty("MIXDECK_STORE_FILE").orNull
+        if (!storePath.isNullOrBlank() && file(storePath).exists()) {
+            create("mixdeck") {
+                storeFile = file(storePath)
+                storePassword = providers.gradleProperty("MIXDECK_STORE_PASSWORD").orNull
+                keyAlias = providers.gradleProperty("MIXDECK_KEY_ALIAS").orNull
+                keyPassword = providers.gradleProperty("MIXDECK_KEY_PASSWORD").orNull
+            }
+        }
+    }
+
     buildTypes {
+        val mixdeckSigning = signingConfigs.findByName("mixdeck")
+        debug {
+            if (mixdeckSigning != null) {
+                signingConfig = mixdeckSigning
+            }
+        }
         release {
             isMinifyEnabled = false
+            if (mixdeckSigning != null) {
+                signingConfig = mixdeckSigning
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -52,6 +74,7 @@ android {
     buildFeatures {
         compose = true
         prefab = true
+        buildConfig = true
     }
 
     testOptions {
