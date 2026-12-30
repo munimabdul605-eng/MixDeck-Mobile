@@ -1049,7 +1049,7 @@ function drawMasterCanvasMeter(mst) {
     const holdIdx = Math.min(segs - 1, Math.floor(clampFloat((holdDb + 60) / 60, 0, 1) * segs));
 
     g.fillStyle = '#9FB0C3';
-    g.font = 'bold 13px Inter, sans-serif';
+    g.font = 'bold 13px IBM Plex Sans, sans-serif';
     g.fillText(label, 12, y + 20);
 
     const startX = 36;

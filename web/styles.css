@@ -29,7 +29,7 @@ html, body {
   padding: 0;
   background-color: var(--ground);
   color: var(--text-primary);
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
   line-height: 1.4;
   min-height: 100dvh;
   -webkit-tap-highlight-color: transparent;
@@ -933,7 +933,8 @@ dialog.mixdeck-dialog[open] {
 }
 
 .subtab-btn {
-  min-height: 42px;
+  min-height: 44px;
+  padding: 10px 12px;
   background: var(--ground);
   border: none;
   color: var(--text-secondary);
