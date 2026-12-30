@@ -272,7 +272,8 @@ fun MixDeckAppContent(
     onClearStatusNotice: () -> Unit
 ) {
     MixDeckTheme {
-        Scaffold(
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
             containerColor = MixDeckColors.ConsoleGround,
             topBar = {
                 Column(
@@ -436,6 +437,7 @@ fun MixDeckAppContent(
                     onRestoreStarter = onRestoreStarterKit
                 )
             }
+        }
         }
     }
 }
