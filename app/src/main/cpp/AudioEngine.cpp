@@ -19,6 +19,8 @@ void AudioEngine::prepareDsp(int sampleRate) {
     if (clampedSr == lastPreparedSampleRate_) return;
     lastPreparedSampleRate_ = clampedSr;
     float sr = static_cast<float>(clampedSr);
+    paramSmoothCoeff_ = std::exp(-1.0f / (0.005f * sr));
+    masterLimiter_.prepare(sr);
     for (int c = 0; c < kNumChannels; ++c) {
         auto& ch = channels_[c];
         ch.eq.prepare(sr);
@@ -73,11 +75,21 @@ void AudioEngine::setOutputDeviceId(int32_t deviceId) {
     }
 }
 
+void AudioEngine::setOutputBluetoothMode(bool isBluetooth) {
+    bool prev = outputBluetoothMode_.exchange(isBluetooth);
+    if (prev != isBluetooth && running_.load()) {
+        std::lock_guard<std::mutex> lock(streamMutex_);
+        closeStreamsLocked();
+        openStreamsLocked();
+    }
+}
+
 bool AudioEngine::openStreamsLocked() {
+    const bool btMode = outputBluetoothMode_.load();
     oboe::AudioStreamBuilder outBuilder;
     outBuilder.setDirection(oboe::Direction::Output)
         ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-        ->setSharingMode(oboe::SharingMode::Exclusive)
+        ->setSharingMode(btMode ? oboe::SharingMode::Shared : oboe::SharingMode::Exclusive)
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(oboe::ChannelCount::Stereo)
         ->setDataCallback(this)
@@ -95,7 +107,8 @@ bool AudioEngine::openStreamsLocked() {
     int32_t actualSr = outStream_->getSampleRate();
     int32_t burst = std::max(32, outStream_->getFramesPerBurst());
     int32_t cap = std::max(burst, outStream_->getBufferCapacityInFrames());
-    int32_t targetBuf = std::min(cap, std::max(burst * 2, 128));
+    int32_t desired = btMode ? std::max(burst * 4, 512) : std::max(burst * 2, 128);
+    int32_t targetBuf = std::min(cap, desired);
     outStream_->setBufferSizeInFrames(targetBuf);
     sampleRate_.store(actualSr);
     framesPerBurst_.store(burst);
@@ -233,16 +246,18 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
                 || channels_[kChApp].solo.load()
                 || channels_[kChFxBus].solo.load();
 
-    // 4. Process Channels 0..3 (Input Gain -> Phase -> EQ -> Denoise -> Gate -> Comp -> Insert Rev/Dly -> Sends -> Fader/Pan)
+    // 4. Process Channels 0..3 with 5ms anti-zipper gain/fader/pan/send smoothing
+    const float sc = paramSmoothCoeff_;
+    const float oneMinusSc = 1.0f - sc;
     for (int c = 0; c <= kChApp; ++c) {
         auto& ch = channels_[c];
         float* buf = chBufs_[c].data();
 
-        float gainLin = dbToLinear(ch.gainDb.load());
-        float phase = ch.phaseInvert.load() ? -1.0f : 1.0f;
-        float preScale = gainLin * phase;
-        for (int32_t i = 0; i < numFrames * 2; ++i) {
-            buf[i] = sanitizeSample(buf[i] * preScale);
+        float targetPre = dbToLinear(ch.gainDb.load()) * (ch.phaseInvert.load() ? -1.0f : 1.0f);
+        for (int32_t i = 0; i < numFrames; ++i) {
+            ch.smPreScale = sc * ch.smPreScale + oneMinusSc * targetPre;
+            buf[i * 2] = sanitizeSample(buf[i * 2] * ch.smPreScale);
+            buf[i * 2 + 1] = sanitizeSample(buf[i * 2 + 1] * ch.smPreScale);
         }
 
         ch.eq.processStereo(buf, numFrames);
@@ -254,10 +269,13 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
 
         // Pre-fader send to FX Bus (suppress mic send when direct monitor is off to prevent feedback howl)
         bool suppressMicOutput = (c == kChMic && !micMonitorEnabled_.load());
-        float sendAmt = (ch.sendMute.load() || suppressMicOutput) ? 0.0f : ch.sendLevel.load();
-        if (sendAmt > 0.001f && ch.sendPreFader.load()) {
-            for (int32_t i = 0; i < numFrames * 2; ++i) {
-                chBufs_[kChFxBus][i] += buf[i] * sendAmt;
+        float targetSend = (ch.sendMute.load() || suppressMicOutput) ? 0.0f : ch.sendLevel.load();
+        bool preFader = ch.sendPreFader.load();
+        if (preFader && (targetSend > 0.001f || ch.smSend > 0.001f)) {
+            for (int32_t i = 0; i < numFrames; ++i) {
+                ch.smSend = sc * ch.smSend + oneMinusSc * targetSend;
+                chBufs_[kChFxBus][i * 2] += buf[i * 2] * ch.smSend;
+                chBufs_[kChFxBus][i * 2 + 1] += buf[i * 2 + 1] * ch.smSend;
             }
         }
 
@@ -265,17 +283,21 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
         float faderLin = effMute ? 0.0f : dbToLinear(ch.faderDb.load());
         float pan = clampFloat(ch.pan.load(), -1.0f, 1.0f);
         float angle = (pan + 1.0f) * 0.25f * kPi;
-        float panL = std::cos(angle) * 1.41421356f * faderLin;
-        float panR = std::sin(angle) * 1.41421356f * faderLin;
+        float targetPanL = std::cos(angle) * 1.41421356f * faderLin;
+        float targetPanR = std::sin(angle) * 1.41421356f * faderLin;
 
         for (int32_t i = 0; i < numFrames; ++i) {
-            buf[i * 2] = sanitizeSample(buf[i * 2] * panL);
-            buf[i * 2 + 1] = sanitizeSample(buf[i * 2 + 1] * panR);
+            ch.smPanL = sc * ch.smPanL + oneMinusSc * targetPanL;
+            ch.smPanR = sc * ch.smPanR + oneMinusSc * targetPanR;
+            buf[i * 2] = sanitizeSample(buf[i * 2] * ch.smPanL);
+            buf[i * 2 + 1] = sanitizeSample(buf[i * 2 + 1] * ch.smPanR);
         }
 
-        if (sendAmt > 0.001f && !ch.sendPreFader.load()) {
-            for (int32_t i = 0; i < numFrames * 2; ++i) {
-                chBufs_[kChFxBus][i] += buf[i] * sendAmt;
+        if (!preFader && (targetSend > 0.001f || ch.smSend > 0.001f)) {
+            for (int32_t i = 0; i < numFrames; ++i) {
+                ch.smSend = sc * ch.smSend + oneMinusSc * targetSend;
+                chBufs_[kChFxBus][i * 2] += buf[i * 2] * ch.smSend;
+                chBufs_[kChFxBus][i * 2 + 1] += buf[i * 2 + 1] * ch.smSend;
             }
         }
 
@@ -292,11 +314,11 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
     {
         auto& fx = channels_[kChFxBus];
         float* buf = chBufs_[kChFxBus].data();
-        float gainLin = dbToLinear(fx.gainDb.load());
-        float phase = fx.phaseInvert.load() ? -1.0f : 1.0f;
-        float preScale = gainLin * phase;
-        for (int32_t i = 0; i < numFrames * 2; ++i) {
-            buf[i] = sanitizeSample(buf[i] * preScale);
+        float targetPre = dbToLinear(fx.gainDb.load()) * (fx.phaseInvert.load() ? -1.0f : 1.0f);
+        for (int32_t i = 0; i < numFrames; ++i) {
+            fx.smPreScale = sc * fx.smPreScale + oneMinusSc * targetPre;
+            buf[i * 2] = sanitizeSample(buf[i * 2] * fx.smPreScale);
+            buf[i * 2 + 1] = sanitizeSample(buf[i * 2 + 1] * fx.smPreScale);
         }
         fx.eq.processStereo(buf, numFrames);
         fx.denoiser.processStereo(buf, numFrames);
@@ -323,12 +345,14 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
         float faderLin = effMute ? 0.0f : dbToLinear(fx.faderDb.load());
         float pan = clampFloat(fx.pan.load(), -1.0f, 1.0f);
         float angle = (pan + 1.0f) * 0.25f * kPi;
-        float panL = std::cos(angle) * 1.41421356f * faderLin;
-        float panR = std::sin(angle) * 1.41421356f * faderLin;
+        float targetPanL = std::cos(angle) * 1.41421356f * faderLin;
+        float targetPanR = std::sin(angle) * 1.41421356f * faderLin;
 
         for (int32_t i = 0; i < numFrames; ++i) {
-            buf[i * 2] = sanitizeSample(buf[i * 2] * panL);
-            buf[i * 2 + 1] = sanitizeSample(buf[i * 2 + 1] * panR);
+            fx.smPanL = sc * fx.smPanL + oneMinusSc * targetPanL;
+            fx.smPanR = sc * fx.smPanR + oneMinusSc * targetPanR;
+            buf[i * 2] = sanitizeSample(buf[i * 2] * fx.smPanL);
+            buf[i * 2 + 1] = sanitizeSample(buf[i * 2 + 1] * fx.smPanR);
             masterBuf_[i * 2] += buf[i * 2];
             masterBuf_[i * 2 + 1] += buf[i * 2 + 1];
         }
@@ -342,7 +366,7 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
         float gainLin = dbToLinear(m.gainDb.load());
         float faderLin = m.mute.load() ? 0.0f : dbToLinear(m.faderDb.load());
         float phase = m.phaseInvert.load() ? -1.0f : 1.0f;
-        float totalGain = gainLin * faderLin * phase;
+        float targetMaster = gainLin * faderLin * phase;
 
         m.eq.processStereo(buf, numFrames);
         m.denoiser.processStereo(buf, numFrames);
@@ -351,8 +375,10 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
         m.reverb.processStereo(buf, numFrames);
         m.delay.processStereo(buf, numFrames);
 
-        for (int32_t i = 0; i < numFrames * 2; ++i) {
-            buf[i] = sanitizeSample(buf[i] * totalGain);
+        for (int32_t i = 0; i < numFrames; ++i) {
+            smMasterGain_ = sc * smMasterGain_ + oneMinusSc * targetMaster;
+            buf[i * 2] = sanitizeSample(buf[i * 2] * smMasterGain_);
+            buf[i * 2 + 1] = sanitizeSample(buf[i * 2 + 1] * smMasterGain_);
         }
         masterLimiter_.processStereo(buf, numFrames);
         m.meter.processStereo(buf, numFrames);
@@ -404,8 +430,8 @@ void AudioEngine::setChannelGate(int ch, bool gateOn, float thresholdDb) {
 void AudioEngine::setChannelCompressor(int ch, bool compOn, float thresholdDb, float ratio, float makeupDb) {
     if (ch >= 0 && ch < kNumChannels) channels_[ch].comp.setParams(compOn, thresholdDb, ratio, makeupDb);
 }
-void AudioEngine::setChannelReverb(int ch, bool revOn, float room, float damp, float wet) {
-    if (ch >= 0 && ch < kNumChannels) channels_[ch].reverb.setParams(revOn, room, damp, wet);
+void AudioEngine::setChannelReverb(int ch, bool revOn, int mode, float room, float damp, float wet) {
+    if (ch >= 0 && ch < kNumChannels) channels_[ch].reverb.setParams(revOn, mode, room, damp, wet);
 }
 void AudioEngine::setChannelDelay(int ch, bool dlyOn, float timeMs, float feedback, bool pingPong, float wet) {
     if (ch >= 0 && ch < kNumChannels) channels_[ch].delay.setParams(dlyOn, timeMs, feedback, pingPong, wet);

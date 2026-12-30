@@ -80,8 +80,7 @@ public:
 
     void triggerPad(int index) {
         if (index < 0 || index >= kNumPads) return;
-        std::lock_guard<std::mutex> lock(queueMutex_);
-        pendingTriggers_.push_back(index);
+        pendingTriggerMask_.fetch_or(uint64_t(1) << index);
     }
 
     void releasePad(int index) {
@@ -94,10 +93,7 @@ public:
     }
 
     void restoreStarterKit() {
-        {
-            std::lock_guard<std::mutex> lock(queueMutex_);
-            pendingTriggers_.clear();
-        }
+        pendingTriggerMask_.store(0);
         {
             std::lock_guard<std::mutex> lock(slotMutex_);
             for (auto& slot : slots_) {
@@ -233,65 +229,60 @@ public:
             }
         }
 
-        // Process queued triggers without blocking
-        if (queueMutex_.try_lock()) {
-            std::vector<int> triggers;
-            triggers.swap(pendingTriggers_);
-            queueMutex_.unlock();
+        // Process queued triggers lock-free without allocating in the audio callback
+        uint64_t trigMask = pendingTriggerMask_.exchange(0);
+        if (trigMask != 0 && slotMutex_.try_lock()) {
+            for (int idx = 0; idx < kNumPads; ++idx) {
+                if (((trigMask >> idx) & 1ULL) == 0ULL) continue;
+                const auto& slot = slots_[idx];
+                if (!slot.pcm || slot.pcm->size() < 2) continue;
 
-            if (!triggers.empty() && slotMutex_.try_lock()) {
-                for (int idx : triggers) {
-                    if (idx < 0 || idx >= kNumPads) continue;
-                    const auto& slot = slots_[idx];
-                    if (!slot.pcm || slot.pcm->size() < 2) continue;
-
-                    // Toggle behavior for LOOP pads already playing
-                    if (slot.mode == ModeLoop) {
-                        bool alreadyLooping = false;
-                        for (auto& v : voices_) {
-                            if (v.active && !v.fadingOut && v.padIndex == idx) {
-                                v.fadingOut = true;
-                                v.fadeSamplesLeft = fadeLength_;
-                                v.totalFadeSamples = fadeLength_;
-                                alreadyLooping = true;
-                            }
-                        }
-                        if (alreadyLooping) continue;
-                    }
-
-                    // Apply choke group or single-instance retrigger for same pad
+                // Toggle behavior for LOOP pads already playing
+                if (slot.mode == ModeLoop) {
+                    bool alreadyLooping = false;
                     for (auto& v : voices_) {
-                        if (!v.active || v.fadingOut) continue;
-                        if (v.padIndex == idx || (slot.chokeGroup > 0 && v.chokeGroup == slot.chokeGroup)) {
+                        if (v.active && !v.fadingOut && v.padIndex == idx) {
                             v.fadingOut = true;
                             v.fadeSamplesLeft = fadeLength_;
                             v.totalFadeSamples = fadeLength_;
+                            alreadyLooping = true;
                         }
                     }
-
-                    // Allocate free voice (or steal oldest active voice)
-                    Voice* target = nullptr;
-                    for (auto& v : voices_) {
-                        if (!v.active) {
-                            target = &v;
-                            break;
-                        }
-                    }
-                    if (!target) target = &voices_[0];
-
-                    target->active = true;
-                    target->padIndex = idx;
-                    target->cursorFrame = 0;
-                    target->fadingOut = false;
-                    target->fadeSamplesLeft = 0;
-                    target->totalFadeSamples = fadeLength_;
-                    target->pcm = slot.pcm;
-                    target->volume = slot.volume;
-                    target->mode = slot.mode;
-                    target->chokeGroup = slot.chokeGroup;
+                    if (alreadyLooping) continue;
                 }
-                slotMutex_.unlock();
+
+                // Apply choke group or single-instance retrigger for same pad
+                for (auto& v : voices_) {
+                    if (!v.active || v.fadingOut) continue;
+                    if (v.padIndex == idx || (slot.chokeGroup > 0 && v.chokeGroup == slot.chokeGroup)) {
+                        v.fadingOut = true;
+                        v.fadeSamplesLeft = fadeLength_;
+                        v.totalFadeSamples = fadeLength_;
+                    }
+                }
+
+                // Allocate free voice (or steal oldest active voice)
+                Voice* target = nullptr;
+                for (auto& v : voices_) {
+                    if (!v.active) {
+                        target = &v;
+                        break;
+                    }
+                }
+                if (!target) target = &voices_[0];
+
+                target->active = true;
+                target->padIndex = idx;
+                target->cursorFrame = 0;
+                target->fadingOut = false;
+                target->fadeSamplesLeft = 0;
+                target->totalFadeSamples = fadeLength_;
+                target->pcm = slot.pcm;
+                target->volume = slot.volume;
+                target->mode = slot.mode;
+                target->chokeGroup = slot.chokeGroup;
             }
+            slotMutex_.unlock();
         }
 
         uint64_t mask = 0;
@@ -366,8 +357,7 @@ private:
     std::array<PadSlot, kNumPads> slots_;
     std::array<Voice, kMaxVoices> voices_;
 
-    std::mutex queueMutex_;
-    std::vector<int> pendingTriggers_;
+    std::atomic<uint64_t> pendingTriggerMask_{0};
     std::atomic<uint64_t> pendingReleaseMask_{0};
     std::atomic<bool> stopAllRequested_{false};
     std::atomic<uint64_t> activePadsMask_{0};

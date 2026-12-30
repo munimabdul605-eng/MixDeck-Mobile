@@ -20,6 +20,7 @@ import id.mixdeck.app.model.ChannelId
 import id.mixdeck.app.model.DockTab
 import id.mixdeck.app.model.FxTab
 import id.mixdeck.app.model.MixerUiState
+import id.mixdeck.app.model.ReverbType
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -164,6 +165,11 @@ class MixDeckUiLayoutTest {
         composeRule.onNodeWithTag("fx_tab_EQ").tapVerified("fx_tab_EQ")
         composeRule.onNodeWithTag("fx_tab_FX").tapVerified("fx_tab_FX")
         composeRule.onNodeWithText("Insert Reverb").assertDisplayedWithDebug("Insert Reverb")
+        composeRule.onNodeWithTag("reverb_type_HALL").assertDisplayedWithDebug("reverb_type_HALL")
+        composeRule.onNodeWithTag("reverb_type_CATHEDRAL").tapVerified("reverb_type_CATHEDRAL")
+        composeRule.runOnIdle {
+            assertTrue(getState().channels[ChannelId.MIC.index].reverbType == ReverbType.CATHEDRAL)
+        }
         composeRule.onNodeWithTag("fx_tab_INPUT").tapVerified("fx_tab_INPUT")
         // Close sheet via content description
         composeRule.runOnIdle {

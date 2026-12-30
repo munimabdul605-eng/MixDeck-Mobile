@@ -10,6 +10,7 @@ import id.mixdeck.app.model.ChannelId
 import id.mixdeck.app.model.ChannelMeterData
 import id.mixdeck.app.model.DockTab
 import id.mixdeck.app.model.PadPlayMode
+import id.mixdeck.app.model.ReverbType
 import id.mixdeck.app.model.builtInMixerPresets
 import id.mixdeck.app.viewmodel.MixerViewModel
 import org.junit.Assert.assertEquals
@@ -33,6 +34,8 @@ private class FakeAudioEngineGateway : AudioEngineGateway {
     var lastTriggeredPad: Int? = null
     var lastSeekNorm: Float? = null
 
+    var lastOutputBluetooth: Boolean? = null
+    var lastReverbMode = mutableMapOf<Int, Int>()
     override fun startEngine(): Boolean { running = true; return true }
     override fun stopEngine() { running = false }
     override fun isRunning(): Boolean = running
@@ -40,6 +43,7 @@ private class FakeAudioEngineGateway : AudioEngineGateway {
     override fun setMicMonitorEnabled(enabled: Boolean) { micMonitor = enabled }
     override fun setInputDevice(deviceId: Int) {}
     override fun setOutputDevice(deviceId: Int) {}
+    override fun setOutputBluetoothMode(isBluetooth: Boolean) { lastOutputBluetooth = isBluetooth }
     override fun setChannelGain(ch: Int, db: Float) {}
     override fun setChannelFader(ch: Int, db: Float) { lastFaderDb[ch] = db }
     override fun setChannelPan(ch: Int, pan: Float) {}
@@ -55,7 +59,9 @@ private class FakeAudioEngineGateway : AudioEngineGateway {
     override fun startChannelDenoiseLearn(ch: Int) { denoiseLearnChannel = ch }
     override fun setChannelGate(ch: Int, gateOn: Boolean, thresholdDb: Float) {}
     override fun setChannelCompressor(ch: Int, compOn: Boolean, thresholdDb: Float, ratio: Float, makeupDb: Float) {}
-    override fun setChannelReverb(ch: Int, revOn: Boolean, room: Float, damp: Float, wet: Float) {}
+    override fun setChannelReverb(ch: Int, revOn: Boolean, mode: Int, room: Float, damp: Float, wet: Float) {
+        lastReverbMode[ch] = mode
+    }
     override fun setChannelDelay(ch: Int, dlyOn: Boolean, timeMs: Float, feedback: Float, pingPong: Boolean, wet: Float) {}
     override fun resetClips() {}
     override fun loadPadPcm(idx: Int, pcmArray: FloatArray) {}
@@ -186,9 +192,14 @@ class MixerViewModelTest {
         vm.applyMixerPreset(karaoke)
 
         assertEquals("Karaoke / Vokal Hall", vm.uiState.value.activePresetName)
+        assertEquals(ReverbType.HALL, vm.uiState.value.channels[ChannelId.FX_BUS.index].reverbType)
+        assertEquals(ReverbType.HALL.code, fakeEngine.lastReverbMode[ChannelId.FX_BUS.index])
         assertEquals(0.82f, vm.uiState.value.channels[ChannelId.FX_BUS.index].reverbRoom, 0.01f)
         assertTrue(vm.uiState.value.channels[ChannelId.FX_BUS.index].delayEnabled)
         assertEquals("MyHorn", vm.uiState.value.pads[0].label)
+
+        vm.updateChannel(ChannelId.MIC) { it.copy(reverbType = ReverbType.CATHEDRAL, reverbEnabled = true) }
+        assertEquals(ReverbType.CATHEDRAL.code, fakeEngine.lastReverbMode[ChannelId.MIC.index])
 
         vm.saveCurrentAsPreset("Live Ku")
         val saved = vm.uiState.value.customPresets.firstOrNull { it.name == "Live Ku" }

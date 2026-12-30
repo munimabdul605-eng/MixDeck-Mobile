@@ -9,6 +9,7 @@ interface AudioEngineGateway {
     fun setMicMonitorEnabled(enabled: Boolean)
     fun setInputDevice(deviceId: Int)
     fun setOutputDevice(deviceId: Int)
+    fun setOutputBluetoothMode(isBluetooth: Boolean)
 
     fun setChannelGain(ch: Int, db: Float)
     fun setChannelFader(ch: Int, db: Float)
@@ -23,7 +24,7 @@ interface AudioEngineGateway {
     fun startChannelDenoiseLearn(ch: Int)
     fun setChannelGate(ch: Int, gateOn: Boolean, thresholdDb: Float)
     fun setChannelCompressor(ch: Int, compOn: Boolean, thresholdDb: Float, ratio: Float, makeupDb: Float)
-    fun setChannelReverb(ch: Int, revOn: Boolean, room: Float, damp: Float, wet: Float)
+    fun setChannelReverb(ch: Int, revOn: Boolean, mode: Int, room: Float, damp: Float, wet: Float)
     fun setChannelDelay(ch: Int, dlyOn: Boolean, timeMs: Float, feedback: Float, pingPong: Boolean, wet: Float)
     fun resetClips()
 
@@ -61,6 +62,7 @@ object NativeAudioBridge {
     external fun setMicMonitorEnabled(enabled: Boolean)
     external fun setInputDevice(deviceId: Int)
     external fun setOutputDevice(deviceId: Int)
+    external fun setOutputBluetoothMode(isBluetooth: Boolean)
 
     external fun setChannelGain(ch: Int, db: Float)
     external fun setChannelFader(ch: Int, db: Float)
@@ -75,7 +77,7 @@ object NativeAudioBridge {
     external fun startChannelDenoiseLearn(ch: Int)
     external fun setChannelGate(ch: Int, gateOn: Boolean, thresholdDb: Float)
     external fun setChannelCompressor(ch: Int, compOn: Boolean, thresholdDb: Float, ratio: Float, makeupDb: Float)
-    external fun setChannelReverb(ch: Int, revOn: Boolean, room: Float, damp: Float, wet: Float)
+    external fun setChannelReverb(ch: Int, revOn: Boolean, mode: Int, room: Float, damp: Float, wet: Float)
     external fun setChannelDelay(ch: Int, dlyOn: Boolean, timeMs: Float, feedback: Float, pingPong: Boolean, wet: Float)
     external fun resetClips()
 
@@ -109,6 +111,7 @@ object NativeAudioEngineGateway : AudioEngineGateway {
     override fun setMicMonitorEnabled(enabled: Boolean) = NativeAudioBridge.setMicMonitorEnabled(enabled)
     override fun setInputDevice(deviceId: Int) = NativeAudioBridge.setInputDevice(deviceId)
     override fun setOutputDevice(deviceId: Int) = NativeAudioBridge.setOutputDevice(deviceId)
+    override fun setOutputBluetoothMode(isBluetooth: Boolean) = NativeAudioBridge.setOutputBluetoothMode(isBluetooth)
 
     override fun setChannelGain(ch: Int, db: Float) = NativeAudioBridge.setChannelGain(ch, db)
     override fun setChannelFader(ch: Int, db: Float) = NativeAudioBridge.setChannelFader(ch, db)
@@ -129,8 +132,8 @@ object NativeAudioEngineGateway : AudioEngineGateway {
         NativeAudioBridge.setChannelGate(ch, gateOn, thresholdDb)
     override fun setChannelCompressor(ch: Int, compOn: Boolean, thresholdDb: Float, ratio: Float, makeupDb: Float) =
         NativeAudioBridge.setChannelCompressor(ch, compOn, thresholdDb, ratio, makeupDb)
-    override fun setChannelReverb(ch: Int, revOn: Boolean, room: Float, damp: Float, wet: Float) =
-        NativeAudioBridge.setChannelReverb(ch, revOn, room, damp, wet)
+    override fun setChannelReverb(ch: Int, revOn: Boolean, mode: Int, room: Float, damp: Float, wet: Float) =
+        NativeAudioBridge.setChannelReverb(ch, revOn, mode, room, damp, wet)
     override fun setChannelDelay(ch: Int, dlyOn: Boolean, timeMs: Float, feedback: Float, pingPong: Boolean, wet: Float) =
         NativeAudioBridge.setChannelDelay(ch, dlyOn, timeMs, feedback, pingPong, wet)
     override fun resetClips() = NativeAudioBridge.resetClips()

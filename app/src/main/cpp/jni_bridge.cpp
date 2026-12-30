@@ -52,6 +52,12 @@ Java_id_mixdeck_app_audio_NativeAudioBridge_setOutputDevice(
 }
 
 JNIEXPORT void JNICALL
+Java_id_mixdeck_app_audio_NativeAudioBridge_setOutputBluetoothMode(
+    JNIEnv*, jobject, jboolean isBluetooth) {
+    engine().setOutputBluetoothMode(isBluetooth == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
 Java_id_mixdeck_app_audio_NativeAudioBridge_setChannelGain(
     JNIEnv*, jobject, jint ch, jfloat db) {
     engine().setChannelGain(ch, db);
@@ -131,8 +137,8 @@ Java_id_mixdeck_app_audio_NativeAudioBridge_setChannelCompressor(
 
 JNIEXPORT void JNICALL
 Java_id_mixdeck_app_audio_NativeAudioBridge_setChannelReverb(
-    JNIEnv*, jobject, jint ch, jboolean revOn, jfloat room, jfloat damp, jfloat wet) {
-    engine().setChannelReverb(ch, revOn == JNI_TRUE, room, damp, wet);
+    JNIEnv*, jobject, jint ch, jboolean revOn, jint mode, jfloat room, jfloat damp, jfloat wet) {
+    engine().setChannelReverb(ch, revOn == JNI_TRUE, mode, room, damp, wet);
 }
 
 JNIEXPORT void JNICALL

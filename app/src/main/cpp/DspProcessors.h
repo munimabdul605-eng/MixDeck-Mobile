@@ -153,13 +153,16 @@ private:
 };
 
 /**
- * Channel EQ: HPF + LPF + 3-Band Parametric EQ (Low 100Hz, Mid 1000Hz, High 8000Hz).
+ * Channel EQ: Lock-free atomic HPF + LPF + 3-Band Parametric EQ (Low 100Hz, Mid 1000Hz, High 8000Hz).
  */
 class ChannelEq {
 public:
     void prepare(float sampleRate) {
         sampleRate_ = std::max(8000.0f, sampleRate);
-        updateCoeffs();
+        updateFilterCoeffs();
+        updateEqCoeffs();
+        filterDirty_.store(false);
+        eqDirty_.store(false);
         reset();
     }
 
@@ -172,105 +175,129 @@ public:
     }
 
     void setFilter(bool hpfEnabled, float hpfFreq, bool lpfEnabled, float lpfFreq) {
-        hpfEnabled_ = hpfEnabled;
-        hpfFreq_ = clampFloat(hpfFreq, 20.0f, 500.0f);
-        lpfEnabled_ = lpfEnabled;
-        lpfFreq_ = clampFloat(lpfFreq, 2000.0f, 20000.0f);
-        updateFilterCoeffs();
+        hpfEnabled_.store(hpfEnabled);
+        hpfFreq_.store(clampFloat(hpfFreq, 20.0f, 500.0f));
+        lpfEnabled_.store(lpfEnabled);
+        lpfFreq_.store(clampFloat(lpfFreq, 2000.0f, 20000.0f));
+        filterDirty_.store(true);
     }
 
     void setEq(bool enabled, float lowDb, float midDb, float highDb) {
-        eqEnabled_ = enabled;
-        lowDb_ = clampFloat(lowDb, -12.0f, 12.0f);
-        midDb_ = clampFloat(midDb, -12.0f, 12.0f);
-        highDb_ = clampFloat(highDb, -12.0f, 12.0f);
-        updateEqCoeffs();
+        eqEnabled_.store(enabled);
+        lowDb_.store(clampFloat(lowDb, -12.0f, 12.0f));
+        midDb_.store(clampFloat(midDb, -12.0f, 12.0f));
+        highDb_.store(clampFloat(highDb, -12.0f, 12.0f));
+        eqDirty_.store(true);
     }
 
     inline void processStereo(float* interleaved, int32_t numFrames) {
+        if (filterDirty_.exchange(false)) {
+            updateFilterCoeffs();
+        }
+        if (eqDirty_.exchange(false)) {
+            updateEqCoeffs();
+        }
+
+        const bool hpfOn = hpfEnabled_.load();
+        const bool lpfOn = lpfEnabled_.load();
+        const bool eqOn = eqEnabled_.load();
+        const bool lowActive = eqOn && std::fabs(lowDb_.load()) > 0.05f;
+        const bool midActive = eqOn && std::fabs(midDb_.load()) > 0.05f;
+        const bool highActive = eqOn && std::fabs(highDb_.load()) > 0.05f;
+
+        if (!hpfOn && !lpfOn && !lowActive && !midActive && !highActive) return;
+
         for (int32_t i = 0; i < numFrames; ++i) {
             float l = interleaved[i * 2];
             float r = interleaved[i * 2 + 1];
-            if (hpfEnabled_) hpf_.processSample(l, r);
-            if (lpfEnabled_) lpf_.processSample(l, r);
-            if (eqEnabled_) {
-                if (std::fabs(lowDb_) > 0.05f) low_.processSample(l, r);
-                if (std::fabs(midDb_) > 0.05f) mid_.processSample(l, r);
-                if (std::fabs(highDb_) > 0.05f) high_.processSample(l, r);
-            }
+            if (hpfOn) hpf_.processSample(l, r);
+            if (lpfOn) lpf_.processSample(l, r);
+            if (lowActive) low_.processSample(l, r);
+            if (midActive) mid_.processSample(l, r);
+            if (highActive) high_.processSample(l, r);
             interleaved[i * 2] = l;
             interleaved[i * 2 + 1] = r;
         }
     }
 
 private:
-    void updateCoeffs() {
-        updateFilterCoeffs();
-        updateEqCoeffs();
-    }
-
     void updateFilterCoeffs() {
-        hpf_.setParams(StereoBiquad::Type::HighPass, sampleRate_, hpfFreq_, 0.707f, 0.0f);
-        lpf_.setParams(StereoBiquad::Type::LowPass, sampleRate_, lpfFreq_, 0.707f, 0.0f);
+        hpf_.setParams(StereoBiquad::Type::HighPass, sampleRate_, hpfFreq_.load(), 0.707f, 0.0f);
+        lpf_.setParams(StereoBiquad::Type::LowPass, sampleRate_, lpfFreq_.load(), 0.707f, 0.0f);
     }
 
     void updateEqCoeffs() {
-        low_.setParams(StereoBiquad::Type::LowShelf, sampleRate_, 100.0f, 0.707f, lowDb_);
-        mid_.setParams(StereoBiquad::Type::Peaking, sampleRate_, 1000.0f, 0.9f, midDb_);
-        high_.setParams(StereoBiquad::Type::HighShelf, sampleRate_, 8000.0f, 0.707f, highDb_);
+        low_.setParams(StereoBiquad::Type::LowShelf, sampleRate_, 100.0f, 0.707f, lowDb_.load());
+        mid_.setParams(StereoBiquad::Type::Peaking, sampleRate_, 1000.0f, 0.9f, midDb_.load());
+        high_.setParams(StereoBiquad::Type::HighShelf, sampleRate_, 8000.0f, 0.707f, highDb_.load());
     }
 
     float sampleRate_ = 48000.0f;
-    bool hpfEnabled_ = false;
-    float hpfFreq_ = 80.0f;
-    bool lpfEnabled_ = false;
-    float lpfFreq_ = 16000.0f;
-    bool eqEnabled_ = true;
-    float lowDb_ = 0.0f;
-    float midDb_ = 0.0f;
-    float highDb_ = 0.0f;
+    std::atomic<bool> hpfEnabled_{false};
+    std::atomic<float> hpfFreq_{80.0f};
+    std::atomic<bool> lpfEnabled_{false};
+    std::atomic<float> lpfFreq_{16000.0f};
+    std::atomic<bool> eqEnabled_{true};
+    std::atomic<float> lowDb_{0.0f};
+    std::atomic<float> midDb_{0.0f};
+    std::atomic<float> highDb_{0.0f};
+    std::atomic<bool> filterDirty_{true};
+    std::atomic<bool> eqDirty_{true};
 
     StereoBiquad hpf_, lpf_, low_, mid_, high_;
 };
 
 /**
- * Real-time Noise Gate with smooth attack, hold, and release.
+ * Real-time Noise Gate with 4dB hysteresis, 45ms hold, and -36dB natural soft floor.
  */
 class NoiseGate {
 public:
+    static constexpr float kSoftFloorGain = 0.01585f; // -36 dB natural room floor
+
     void prepare(float sampleRate) {
         sampleRate_ = std::max(8000.0f, sampleRate);
         attackCoeff_ = std::exp(-1.0f / (0.002f * sampleRate_));
-        releaseCoeff_ = std::exp(-1.0f / (0.080f * sampleRate_));
-        holdSamples_ = static_cast<int32_t>(0.040f * sampleRate_);
+        releaseCoeff_ = std::exp(-1.0f / (0.085f * sampleRate_));
+        holdSamples_ = static_cast<int32_t>(0.045f * sampleRate_);
         gain_ = 1.0f;
         holdCounter_ = 0;
+        gateOpen_ = false;
     }
 
     void setParams(bool enabled, float thresholdDb) {
-        enabled_ = enabled;
-        thresholdLin_ = dbToLinear(clampFloat(thresholdDb, -60.0f, 0.0f));
+        enabled_.store(enabled);
+        thresholdDb_.store(clampFloat(thresholdDb, -60.0f, 0.0f));
     }
 
     inline void processStereo(float* interleaved, int32_t numFrames) {
-        if (!enabled_) {
+        if (!enabled_.load()) {
             gain_ = 1.0f;
+            gateOpen_ = false;
             return;
         }
+        const float tDb = thresholdDb_.load();
+        const float openThresh = dbToLinear(tDb);
+        const float closeThresh = dbToLinear(clampFloat(tDb - 4.0f, -64.0f, 0.0f));
+
         for (int32_t i = 0; i < numFrames; ++i) {
             float l = interleaved[i * 2];
             float r = interleaved[i * 2 + 1];
             float level = std::max(std::fabs(l), std::fabs(r));
 
-            float target = 0.001f;
-            if (level >= thresholdLin_) {
-                target = 1.0f;
+            if (level >= openThresh) {
+                gateOpen_ = true;
                 holdCounter_ = holdSamples_;
-            } else if (holdCounter_ > 0) {
-                target = 1.0f;
-                --holdCounter_;
+            } else if (gateOpen_) {
+                if (level >= closeThresh) {
+                    holdCounter_ = holdSamples_;
+                } else if (holdCounter_ > 0) {
+                    --holdCounter_;
+                } else {
+                    gateOpen_ = false;
+                }
             }
 
+            float target = gateOpen_ ? 1.0f : kSoftFloorGain;
             float coeff = (target > gain_) ? attackCoeff_ : releaseCoeff_;
             gain_ = coeff * gain_ + (1.0f - coeff) * target;
 
@@ -281,40 +308,47 @@ public:
 
 private:
     float sampleRate_ = 48000.0f;
-    bool enabled_ = false;
-    float thresholdLin_ = 0.01f;
+    std::atomic<bool> enabled_{false};
+    std::atomic<float> thresholdDb_{-42.0f};
     float attackCoeff_ = 0.9f;
     float releaseCoeff_ = 0.999f;
-    int32_t holdSamples_ = 1920;
+    int32_t holdSamples_ = 2160;
     int32_t holdCounter_ = 0;
     float gain_ = 1.0f;
+    bool gateOpen_ = false;
 };
 
 /**
- * Feed-forward Stereo RMS/Peak Compressor with Makeup Gain and GR telemetry.
+ * Feed-forward Stereo RMS/Peak Soft-Knee Compressor (6dB knee) with Makeup Gain and GR telemetry.
  */
 class Compressor {
 public:
     void prepare(float sampleRate) {
         sampleRate_ = std::max(8000.0f, sampleRate);
         envAttackCoeff_ = std::exp(-1.0f / (0.005f * sampleRate_));
-        envReleaseCoeff_ = std::exp(-1.0f / (0.090f * sampleRate_));
+        envReleaseCoeff_ = std::exp(-1.0f / (0.095f * sampleRate_));
         envDb_ = kMinDb;
         lastGainReductionDb_.store(0.0f);
     }
 
     void setParams(bool enabled, float thresholdDb, float ratio, float makeupDb) {
-        enabled_ = enabled;
-        thresholdDb_ = clampFloat(thresholdDb, -40.0f, 0.0f);
-        ratio_ = clampFloat(ratio, 1.0f, 12.0f);
-        makeupLin_ = dbToLinear(clampFloat(makeupDb, 0.0f, 18.0f));
+        enabled_.store(enabled);
+        thresholdDb_.store(clampFloat(thresholdDb, -40.0f, 0.0f));
+        ratio_.store(clampFloat(ratio, 1.0f, 12.0f));
+        makeupDb_.store(clampFloat(makeupDb, 0.0f, 18.0f));
     }
 
     inline void processStereo(float* interleaved, int32_t numFrames) {
-        if (!enabled_) {
+        if (!enabled_.load()) {
             lastGainReductionDb_.store(0.0f);
             return;
         }
+        const float thresh = thresholdDb_.load();
+        const float ratio = ratio_.load();
+        const float makeupLin = dbToLinear(makeupDb_.load());
+        constexpr float kKneeHalf = 3.0f; // 6 dB broadcast soft knee
+        const float slope = 1.0f - (1.0f / ratio);
+
         float maxGr = 0.0f;
         for (int32_t i = 0; i < numFrames; ++i) {
             float l = interleaved[i * 2];
@@ -325,15 +359,19 @@ public:
             float coeff = (inDb > envDb_) ? envAttackCoeff_ : envReleaseCoeff_;
             envDb_ = coeff * envDb_ + (1.0f - coeff) * inDb;
 
+            float over = envDb_ - thresh;
             float grDb = 0.0f;
-            if (envDb_ > thresholdDb_) {
-                float over = envDb_ - thresholdDb_;
-                float compressedOver = over / ratio_;
-                grDb = over - compressedOver;
+            if (over > -kKneeHalf) {
+                if (over < kKneeHalf) {
+                    float t = over + kKneeHalf;
+                    grDb = slope * (t * t) / (4.0f * kKneeHalf);
+                } else {
+                    grDb = slope * over;
+                }
             }
             if (grDb > maxGr) maxGr = grDb;
 
-            float gain = dbToLinear(-grDb) * makeupLin_;
+            float gain = dbToLinear(-grDb) * makeupLin;
             interleaved[i * 2] = sanitizeSample(l * gain);
             interleaved[i * 2 + 1] = sanitizeSample(r * gain);
         }
@@ -346,10 +384,10 @@ public:
 
 private:
     float sampleRate_ = 48000.0f;
-    bool enabled_ = false;
-    float thresholdDb_ = -18.0f;
-    float ratio_ = 3.0f;
-    float makeupLin_ = 1.0f;
+    std::atomic<bool> enabled_{false};
+    std::atomic<float> thresholdDb_{-18.0f};
+    std::atomic<float> ratio_{3.0f};
+    std::atomic<float> makeupDb_{0.0f};
     float envAttackCoeff_ = 0.9f;
     float envReleaseCoeff_ = 0.999f;
     float envDb_ = kMinDb;
@@ -357,74 +395,94 @@ private:
 };
 
 /**
- * Master safety soft limiter preventing digital clipping above -0.3 dBFS.
+ * Envelope-tracked Master safety limiter targeting -0.5 dBFS with -0.3 dBFS soft ceiling.
  */
 class SoftLimiter {
 public:
+    void prepare(float sampleRate) {
+        float sr = std::max(8000.0f, sampleRate);
+        attackCoeff_ = std::exp(-1.0f / (0.0005f * sr));
+        releaseCoeff_ = std::exp(-1.0f / (0.060f * sr));
+        gain_ = 1.0f;
+    }
+
     void processStereo(float* interleaved, int32_t numFrames) {
-        const float ceiling = 0.966f; // -0.3 dBFS
-        for (int32_t i = 0; i < numFrames * 2; ++i) {
-            float x = sanitizeSample(interleaved[i]);
-            float ax = std::fabs(x);
-            if (ax > ceiling) {
-                float sign = (x >= 0.0f) ? 1.0f : -1.0f;
-                float excess = ax - ceiling;
-                x = sign * (ceiling + std::tanh(excess) * (0.994f - ceiling));
-            }
-            interleaved[i] = clampFloat(x, -0.995f, 0.995f);
+        constexpr float kTarget = 0.944f;  // -0.5 dBFS smooth envelope knee
+        constexpr float kCeiling = 0.966f; // -0.3 dBFS hard safety clip
+
+        for (int32_t i = 0; i < numFrames; ++i) {
+            float l = sanitizeSample(interleaved[i * 2]);
+            float r = sanitizeSample(interleaved[i * 2 + 1]);
+            float peak = std::max(std::fabs(l), std::fabs(r));
+
+            float targetGain = (peak > kTarget) ? (kTarget / peak) : 1.0f;
+            float coeff = (targetGain < gain_) ? attackCoeff_ : releaseCoeff_;
+            gain_ = coeff * gain_ + (1.0f - coeff) * targetGain;
+
+            float outL = l * gain_;
+            float outR = r * gain_;
+
+            auto softClip = [](float x) -> float {
+                float ax = std::fabs(x);
+                if (ax > kCeiling) {
+                    float sign = (x >= 0.0f) ? 1.0f : -1.0f;
+                    x = sign * (kCeiling + std::tanh(ax - kCeiling) * (0.994f - kCeiling));
+                }
+                return clampFloat(x, -0.995f, 0.995f);
+            };
+            interleaved[i * 2] = softClip(outL);
+            interleaved[i * 2 + 1] = softClip(outR);
         }
     }
+
+private:
+    float attackCoeff_ = 0.96f;
+    float releaseCoeff_ = 0.9996f;
+    float gain_ = 1.0f;
 };
 
 /**
- * Pre-allocated Early-Reflections + 8-Comb + 4-Unitary-Allpass Stereo Reverb
- * with 180Hz wet-path HPF and wet-only FX Bus mode (zero callback allocations).
+ * Pre-allocated 4-Mode Studio Stereo Reverb (0=Room, 1=Plate, 2=Hall, 3=Cathedral)
+ * with Early Reflections, 8 damped combs, 4 unitary allpasses, wet HPF, and wet-only mode.
  */
 class StereoReverb {
 public:
-    static constexpr int kErBufSize = 2048; // ~42ms @ 48kHz
+    static constexpr int kErBufSize = 4096; // ~85ms @ 48kHz
 
     void prepare(float sampleRate) {
         sampleRate_ = std::max(8000.0f, sampleRate);
-        float scale = sampleRate_ / 44100.0f;
-        const int combLens[8] = {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
-        const int apLens[4] = {556, 441, 341, 225};
+        float maxScale = (sampleRate_ / 44100.0f) * 1.35f;
+        const int baseCombLens[8] = {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
+        const int baseApLens[4] = {556, 441, 341, 225};
         const int stereoSpread = 23;
 
         erBufL_.assign(kErBufSize, 0.0f);
         erBufR_.assign(kErBufSize, 0.0f);
         erWriteIdx_ = 0;
 
-        const float erMsL[6] = {3.7f, 7.3f, 11.9f, 16.3f, 21.1f, 26.8f};
-        const float erMsR[6] = {4.3f, 8.1f, 12.7f, 17.9f, 22.7f, 28.3f};
-        for (int t = 0; t < 6; ++t) {
-            erTapSamplesL_[t] = std::max(1, std::min(kErBufSize - 2, static_cast<int>(erMsL[t] * 0.001f * sampleRate_)));
-            erTapSamplesR_[t] = std::max(1, std::min(kErBufSize - 2, static_cast<int>(erMsR[t] * 0.001f * sampleRate_)));
-        }
-
-        // 1-pole 180Hz DC/low-mud block on wet path
-        wetHpAlpha_ = std::exp(-2.0f * kPi * 180.0f / sampleRate_);
-        wetHpPrevInL_ = wetHpPrevInR_ = 0.0f;
-        wetHpOutL_ = wetHpOutR_ = 0.0f;
-
         for (int c = 0; c < 8; ++c) {
-            int lenL = std::max(64, static_cast<int>(combLens[c] * scale));
-            int lenR = std::max(64, static_cast<int>((combLens[c] + stereoSpread) * scale));
-            combBufL_[c].assign(lenL, 0.0f);
-            combBufR_[c].assign(lenR, 0.0f);
+            int maxLenL = std::max(64, static_cast<int>(baseCombLens[c] * maxScale) + 8);
+            int maxLenR = std::max(64, static_cast<int>((baseCombLens[c] + stereoSpread) * maxScale) + 8);
+            combBufL_[c].assign(maxLenL, 0.0f);
+            combBufR_[c].assign(maxLenR, 0.0f);
             combIdxL_[c] = 0;
             combIdxR_[c] = 0;
             combFilterL_[c] = 0.0f;
             combFilterR_[c] = 0.0f;
         }
+        float apScale = sampleRate_ / 44100.0f;
         for (int a = 0; a < 4; ++a) {
-            int lenL = std::max(32, static_cast<int>(apLens[a] * scale));
-            int lenR = std::max(32, static_cast<int>((apLens[a] + stereoSpread) * scale));
+            int lenL = std::max(32, static_cast<int>(baseApLens[a] * apScale));
+            int lenR = std::max(32, static_cast<int>((baseApLens[a] + stereoSpread) * apScale));
             apBufL_[a].assign(lenL, 0.0f);
             apBufR_[a].assign(lenR, 0.0f);
             apIdxL_[a] = 0;
             apIdxR_[a] = 0;
         }
+
+        wetHpPrevInL_ = wetHpPrevInR_ = 0.0f;
+        wetHpOutL_ = wetHpOutR_ = 0.0f;
+        applyModeGeometry(mode_.load());
     }
 
     void setWetOnly(bool wetOnly) {
@@ -432,38 +490,68 @@ public:
     }
 
     bool isEnabled() const {
-        return enabled_ && wetMix_ > 0.001f;
+        return enabled_.load() && wetMix_.load() > 0.001f;
+    }
+
+    void setParams(bool enabled, int mode, float roomSize, float damping, float wetMix) {
+        int clampedMode = std::max(0, std::min(3, mode));
+        enabled_.store(enabled);
+        if (mode_.exchange(clampedMode) != clampedMode) {
+            modeDirty_.store(true);
+        }
+        roomSize_.store(clampFloat(roomSize, 0.05f, 0.96f));
+        damping_.store(clampFloat(damping, 0.05f, 0.95f));
+        wetMix_.store(clampFloat(wetMix, 0.0f, 1.0f));
     }
 
     void setParams(bool enabled, float roomSize, float damping, float wetMix) {
-        enabled_ = enabled;
-        roomSize_ = clampFloat(roomSize, 0.05f, 0.96f);
-        damping_ = clampFloat(damping, 0.05f, 0.95f);
-        wetMix_ = clampFloat(wetMix, 0.0f, 1.0f);
+        setParams(enabled, 2, roomSize, damping, wetMix);
     }
 
     inline void processStereo(float* interleaved, int32_t numFrames) {
         if (combBufL_[0].empty() || erBufL_.empty()) return;
-        if (!enabled_ || wetMix_ <= 0.001f) {
+        const bool isOn = enabled_.load();
+        const float wet = wetMix_.load();
+        if (!isOn || wet <= 0.001f) {
             if (wetOnly_) {
                 std::fill(interleaved, interleaved + numFrames * 2, 0.0f);
             }
             return;
         }
 
+        if (modeDirty_.exchange(false)) {
+            applyModeGeometry(mode_.load());
+        }
+
+        const int curMode = mode_.load();
+        const float rSize = roomSize_.load();
+        const float damp = damping_.load();
+
+        float baseFb = 0.72f;
+        float rangeFb = 0.245f;
+        float dampScale = 0.55f;
+        float erScale = 0.38f;
+        float tankScale = 0.26f;
+        if (curMode == 0) { // Room: intimate & tight early reflections
+            baseFb = 0.65f; rangeFb = 0.25f; dampScale = 0.62f; erScale = 0.48f; tankScale = 0.20f;
+        } else if (curMode == 1) { // Plate: dense shimmering vocal sheen
+            baseFb = 0.71f; rangeFb = 0.24f; dampScale = 0.38f; erScale = 0.24f; tankScale = 0.30f;
+        } else if (curMode == 3) { // Cathedral: lush long airy decay
+            baseFb = 0.78f; rangeFb = 0.20f; dampScale = 0.44f; erScale = 0.34f; tankScale = 0.28f;
+        }
+
+        const float feedback = std::min(0.974f, baseFb + rSize * rangeFb);
+        const float damp1 = damp * dampScale;
+        const float damp2 = 1.0f - damp1;
+        const float dryGain = std::cos(wet * kPi * 0.5f);
+        const float wetGain = std::sin(wet * kPi * 0.5f) * 1.15f;
         const float erGains[6] = {0.42f, -0.34f, 0.27f, -0.22f, 0.17f, -0.13f};
-        float feedback = 0.72f + roomSize_ * 0.245f; // 0.73..0.955 (< 1.0)
-        float damp1 = damping_ * 0.55f;
-        float damp2 = 1.0f - damp1;
-        float dryGain = std::cos(wetMix_ * kPi * 0.5f);
-        float wetGain = std::sin(wetMix_ * kPi * 0.5f) * 1.15f;
 
         for (int32_t i = 0; i < numFrames; ++i) {
             float inL = interleaved[i * 2];
             float inR = interleaved[i * 2 + 1];
             float mono = (inL + inR) * 0.5f;
 
-            // Early reflections (3.7ms - 28.3ms stereo density)
             erBufL_[erWriteIdx_] = sanitizeSample(inL);
             erBufR_[erWriteIdx_] = sanitizeSample(inR);
             float erL = 0.0f;
@@ -476,28 +564,28 @@ public:
             }
             erWriteIdx_ = (erWriteIdx_ + 1) & (kErBufSize - 1);
 
-            // Late tail: 8 parallel damped combs
             float outL = 0.0f;
             float outR = 0.0f;
             for (int c = 0; c < 8; ++c) {
                 auto& bL = combBufL_[c];
-                int idxL = combIdxL_[c];
+                int lenL = activeCombLenL_[c];
+                int idxL = combIdxL_[c] % lenL;
                 float yL = bL[idxL];
                 combFilterL_[c] = yL * damp2 + combFilterL_[c] * damp1;
                 bL[idxL] = sanitizeSample(mono + combFilterL_[c] * feedback);
-                combIdxL_[c] = (idxL + 1) % static_cast<int>(bL.size());
+                combIdxL_[c] = (idxL + 1) % lenL;
                 outL += yL;
 
                 auto& bR = combBufR_[c];
-                int idxR = combIdxR_[c];
+                int lenR = activeCombLenR_[c];
+                int idxR = combIdxR_[c] % lenR;
                 float yR = bR[idxR];
                 combFilterR_[c] = yR * damp2 + combFilterR_[c] * damp1;
                 bR[idxR] = sanitizeSample(mono + combFilterR_[c] * feedback);
-                combIdxR_[c] = (idxR + 1) % static_cast<int>(bR.size());
+                combIdxR_[c] = (idxR + 1) % lenR;
                 outR += yR;
             }
 
-            // 4 Unitary Schroeder allpass diffusers
             for (int a = 0; a < 4; ++a) {
                 auto& aL = apBufL_[a];
                 int iL = apIdxL_[a];
@@ -516,10 +604,9 @@ public:
                 apIdxR_[a] = (iR + 1) % static_cast<int>(aR.size());
             }
 
-            float rawWetL = erL * 0.38f + outL * 0.26f;
-            float rawWetR = erR * 0.38f + outR * 0.26f;
+            float rawWetL = erL * erScale + outL * tankScale;
+            float rawWetR = erR * erScale + outR * tankScale;
 
-            // 180Hz high-pass on wet signal to keep vocal reverb clean and non-muddy
             float hpL = wetHpAlpha_ * (wetHpOutL_ + rawWetL - wetHpPrevInL_);
             wetHpPrevInL_ = rawWetL;
             wetHpOutL_ = sanitizeSample(hpL);
@@ -532,8 +619,8 @@ public:
             float wetR = (std::fabs(hpR) > 1.2f) ? std::tanh(hpR) * 1.2f : hpR;
 
             if (wetOnly_) {
-                interleaved[i * 2] = sanitizeSample(wetL * wetMix_ * 1.35f);
-                interleaved[i * 2 + 1] = sanitizeSample(wetR * wetMix_ * 1.35f);
+                interleaved[i * 2] = sanitizeSample(wetL * wet * 1.35f);
+                interleaved[i * 2 + 1] = sanitizeSample(wetR * wet * 1.35f);
             } else {
                 interleaved[i * 2] = sanitizeSample(inL * dryGain + wetL * wetGain);
                 interleaved[i * 2 + 1] = sanitizeSample(inR * dryGain + wetR * wetGain);
@@ -542,12 +629,45 @@ public:
     }
 
 private:
+    void applyModeGeometry(int mode) {
+        const int baseCombLens[8] = {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
+        const int stereoSpread = 23;
+        float sizeScale = 1.0f;
+        float erScaleMs = 1.0f;
+        float hpHz = 175.0f;
+        if (mode == 0) { // Room
+            sizeScale = 0.78f; erScaleMs = 0.72f; hpHz = 220.0f;
+        } else if (mode == 1) { // Plate
+            sizeScale = 0.92f; erScaleMs = 0.55f; hpHz = 250.0f;
+        } else if (mode == 3) { // Cathedral
+            sizeScale = 1.28f; erScaleMs = 1.55f; hpHz = 150.0f;
+        }
+        float scale = (sampleRate_ / 44100.0f) * sizeScale;
+        for (int c = 0; c < 8; ++c) {
+            int capL = static_cast<int>(combBufL_[c].size());
+            int capR = static_cast<int>(combBufR_[c].size());
+            activeCombLenL_[c] = std::max(64, std::min(capL, static_cast<int>(baseCombLens[c] * scale)));
+            activeCombLenR_[c] = std::max(64, std::min(capR, static_cast<int>((baseCombLens[c] + stereoSpread) * scale)));
+            combIdxL_[c] %= activeCombLenL_[c];
+            combIdxR_[c] %= activeCombLenR_[c];
+        }
+        const float erMsL[6] = {3.7f, 7.3f, 11.9f, 16.3f, 21.1f, 26.8f};
+        const float erMsR[6] = {4.3f, 8.1f, 12.7f, 17.9f, 22.7f, 28.3f};
+        for (int t = 0; t < 6; ++t) {
+            erTapSamplesL_[t] = std::max(1, std::min(kErBufSize - 2, static_cast<int>(erMsL[t] * erScaleMs * 0.001f * sampleRate_)));
+            erTapSamplesR_[t] = std::max(1, std::min(kErBufSize - 2, static_cast<int>(erMsR[t] * erScaleMs * 0.001f * sampleRate_)));
+        }
+        wetHpAlpha_ = std::exp(-2.0f * kPi * hpHz / sampleRate_);
+    }
+
     float sampleRate_ = 48000.0f;
-    bool enabled_ = false;
+    std::atomic<bool> enabled_{false};
+    std::atomic<int> mode_{2};
+    std::atomic<bool> modeDirty_{false};
     bool wetOnly_ = false;
-    float roomSize_ = 0.68f;
-    float damping_ = 0.35f;
-    float wetMix_ = 0.36f;
+    std::atomic<float> roomSize_{0.68f};
+    std::atomic<float> damping_{0.35f};
+    std::atomic<float> wetMix_{0.36f};
 
     std::vector<float> erBufL_, erBufR_;
     std::array<int, 6> erTapSamplesL_{}, erTapSamplesR_{};
@@ -558,6 +678,7 @@ private:
     float wetHpOutL_ = 0.0f, wetHpOutR_ = 0.0f;
 
     std::array<std::vector<float>, 8> combBufL_, combBufR_;
+    std::array<int, 8> activeCombLenL_{}, activeCombLenR_{};
     std::array<int, 8> combIdxL_{}, combIdxR_{};
     std::array<float, 8> combFilterL_{}, combFilterR_{};
 
@@ -566,17 +687,25 @@ private:
 };
 
 /**
- * Pre-allocated Stereo Delay with optional Ping-Pong cross-feedback and wet-only FX Bus mode.
+ * Pre-allocated Stereo Delay with fractional delay smoothing, warm 250Hz-4.5kHz feedback shaping,
+ * optional Ping-Pong cross-feedback, and wet-only FX Bus mode.
  */
 class StereoDelay {
 public:
-    static constexpr int kMaxDelaySamples = 96000; // 2 sec at 48kHz (or up to 1s at 96kHz)
+    static constexpr int kMaxDelaySamples = 96000;
 
     void prepare(float sampleRate) {
         sampleRate_ = std::max(8000.0f, sampleRate);
         bufL_.assign(kMaxDelaySamples, 0.0f);
         bufR_.assign(kMaxDelaySamples, 0.0f);
         writeIdx_ = 0;
+        smoothedDelaySamples_ = clampFloat((timeMs_.load() * 0.001f) * sampleRate_, 1.0f, static_cast<float>(kMaxDelaySamples - 4));
+        delaySmoothCoeff_ = std::exp(-1.0f / (0.025f * sampleRate_));
+        snapDelayRequested_.store(false);
+        fbLpAlpha_ = 1.0f - std::exp(-2.0f * kPi * 4500.0f / sampleRate_);
+        fbHpAlpha_ = std::exp(-2.0f * kPi * 250.0f / sampleRate_);
+        fbLpL_ = fbLpR_ = 0.0f;
+        fbHpPrevL_ = fbHpPrevR_ = fbHpOutL_ = fbHpOutR_ = 0.0f;
     }
 
     void setWetOnly(bool wetOnly) {
@@ -584,53 +713,76 @@ public:
     }
 
     bool isEnabled() const {
-        return enabled_ && wetMix_ > 0.001f;
+        return enabled_.load() && wetMix_.load() > 0.001f;
     }
 
     void setParams(bool enabled, float timeMs, float feedback, bool pingPong, float wetMix) {
-        enabled_ = enabled;
-        timeMs_ = clampFloat(timeMs, 30.0f, 1000.0f);
-        feedback_ = clampFloat(feedback, 0.0f, 0.85f);
-        pingPong_ = pingPong;
-        wetMix_ = clampFloat(wetMix, 0.0f, 1.0f);
+        bool wasEnabled = enabled_.exchange(enabled);
+        timeMs_.store(clampFloat(timeMs, 30.0f, 1000.0f));
+        feedback_.store(clampFloat(feedback, 0.0f, 0.85f));
+        pingPong_.store(pingPong);
+        wetMix_.store(clampFloat(wetMix, 0.0f, 1.0f));
+        if (!wasEnabled && enabled) {
+            snapDelayRequested_.store(true);
+        }
     }
 
     inline void processStereo(float* interleaved, int32_t numFrames) {
         if (bufL_.empty()) return;
-        if (!enabled_ || wetMix_ <= 0.001f) {
+        const float wet = wetMix_.load();
+        if (!enabled_.load() || wet <= 0.001f) {
             if (wetOnly_) {
                 std::fill(interleaved, interleaved + numFrames * 2, 0.0f);
             }
             return;
         }
 
-        int delaySamples = static_cast<int>((timeMs_ * 0.001f) * sampleRate_);
-        delaySamples = std::max(1, std::min(delaySamples, kMaxDelaySamples - 2));
+        const float targetDelaySamples = clampFloat((timeMs_.load() * 0.001f) * sampleRate_, 1.0f, static_cast<float>(kMaxDelaySamples - 4));
+        if (snapDelayRequested_.exchange(false)) {
+            smoothedDelaySamples_ = targetDelaySamples;
+        }
+        const float fb = feedback_.load();
+        const bool pp = pingPong_.load();
 
         for (int32_t i = 0; i < numFrames; ++i) {
-            int readIdx = writeIdx_ - delaySamples;
-            if (readIdx < 0) readIdx += kMaxDelaySamples;
+            smoothedDelaySamples_ = delaySmoothCoeff_ * smoothedDelaySamples_ + (1.0f - delaySmoothCoeff_) * targetDelaySamples;
+            float readPos = static_cast<float>(writeIdx_) - smoothedDelaySamples_;
+            while (readPos < 0.0f) readPos += kMaxDelaySamples;
 
-            float dL = bufL_[readIdx];
-            float dR = bufR_[readIdx];
+            int i0 = static_cast<int>(readPos) % kMaxDelaySamples;
+            int i1 = (i0 + 1) % kMaxDelaySamples;
+            float frac = readPos - static_cast<float>(static_cast<int>(readPos));
+
+            float dL = bufL_[i0] + (bufL_[i1] - bufL_[i0]) * frac;
+            float dR = bufR_[i0] + (bufR_[i1] - bufR_[i0]) * frac;
+
+            // Warm feedback loop: 4.5kHz LPF + 250Hz HPF stops harsh sibilant buildup
+            fbLpL_ += fbLpAlpha_ * (dL - fbLpL_);
+            fbLpR_ += fbLpAlpha_ * (dR - fbLpR_);
+            float shapedL = fbHpAlpha_ * (fbHpOutL_ + fbLpL_ - fbHpPrevL_);
+            fbHpPrevL_ = fbLpL_;
+            fbHpOutL_ = sanitizeSample(shapedL);
+            float shapedR = fbHpAlpha_ * (fbHpOutR_ + fbLpR_ - fbHpPrevR_);
+            fbHpPrevR_ = fbLpR_;
+            fbHpOutR_ = sanitizeSample(shapedR);
 
             float inL = interleaved[i * 2];
             float inR = interleaved[i * 2 + 1];
 
-            if (pingPong_) {
-                bufL_[writeIdx_] = sanitizeSample(inL + dR * feedback_);
-                bufR_[writeIdx_] = sanitizeSample(dL * feedback_);
+            if (pp) {
+                bufL_[writeIdx_] = sanitizeSample(inL + shapedR * fb);
+                bufR_[writeIdx_] = sanitizeSample(shapedL * fb);
             } else {
-                bufL_[writeIdx_] = sanitizeSample(inL + dL * feedback_);
-                bufR_[writeIdx_] = sanitizeSample(inR + dR * feedback_);
+                bufL_[writeIdx_] = sanitizeSample(inL + shapedL * fb);
+                bufR_[writeIdx_] = sanitizeSample(inR + shapedR * fb);
             }
 
             if (wetOnly_) {
-                interleaved[i * 2] = sanitizeSample(dL * wetMix_);
-                interleaved[i * 2 + 1] = sanitizeSample(dR * wetMix_);
+                interleaved[i * 2] = sanitizeSample(dL * wet);
+                interleaved[i * 2 + 1] = sanitizeSample(dR * wet);
             } else {
-                interleaved[i * 2] = sanitizeSample(inL + dL * wetMix_);
-                interleaved[i * 2 + 1] = sanitizeSample(inR + dR * wetMix_);
+                interleaved[i * 2] = sanitizeSample(inL + dL * wet);
+                interleaved[i * 2 + 1] = sanitizeSample(inR + dR * wet);
             }
 
             writeIdx_ = (writeIdx_ + 1) % kMaxDelaySamples;
@@ -639,15 +791,22 @@ public:
 
 private:
     float sampleRate_ = 48000.0f;
-    bool enabled_ = false;
+    std::atomic<bool> enabled_{false};
     bool wetOnly_ = false;
-    float timeMs_ = 280.0f;
-    float feedback_ = 0.35f;
-    bool pingPong_ = true;
-    float wetMix_ = 0.25f;
+    std::atomic<float> timeMs_{280.0f};
+    std::atomic<float> feedback_{0.35f};
+    std::atomic<bool> pingPong_{true};
+    std::atomic<float> wetMix_{0.25f};
 
     std::vector<float> bufL_, bufR_;
     int writeIdx_ = 0;
+    float smoothedDelaySamples_ = 13440.0f;
+    float delaySmoothCoeff_ = 0.999f;
+    std::atomic<bool> snapDelayRequested_{false};
+    float fbLpAlpha_ = 0.45f, fbHpAlpha_ = 0.968f;
+    float fbLpL_ = 0.0f, fbLpR_ = 0.0f;
+    float fbHpPrevL_ = 0.0f, fbHpPrevR_ = 0.0f;
+    float fbHpOutL_ = 0.0f, fbHpOutR_ = 0.0f;
 };
 
 /**
@@ -776,17 +935,19 @@ public:
         envRelease_ = std::exp(-1.0f / (0.045f * sampleRate_));
         gainOpenCoeff_ = std::exp(-1.0f / (0.003f * sampleRate_));
         gainCloseCoeff_ = std::exp(-1.0f / (0.065f * sampleRate_));
-        floorTrackCoeff_ = std::exp(-1.0f / (2.0f * sampleRate_));
+        floorTrackCoeff_ = std::exp(-1.0f / (1.8f * sampleRate_));
+        floorRiseCoeff_ = std::exp(-1.0f / (1.5f * sampleRate_));
         learnTotalSamples_ = std::max(1, static_cast<int32_t>(1.5f * sampleRate_));
         learning_ = false;
+        hasLearnedFloor_ = false;
         learnSamplesLeft_ = 0;
         learnProgress_.store(-1.0f);
     }
 
     void setParams(bool enabled, float amount, float rangeDb) {
-        enabled_ = enabled;
-        amount_ = clampFloat(amount, 0.0f, 1.0f);
-        rangeDb_ = clampFloat(rangeDb, -40.0f, -6.0f);
+        enabled_.store(enabled);
+        amount_.store(clampFloat(amount, 0.0f, 1.0f));
+        rangeDb_.store(clampFloat(rangeDb, -40.0f, -6.0f));
     }
 
     void startLearn() {
@@ -805,11 +966,14 @@ public:
             learnProgress_.store(0.0f);
         }
 
-        if (!enabled_ && !learning_) {
+        const bool isOn = enabled_.load();
+        if (!isOn && !learning_) {
             return;
         }
 
-        float minGain = dbToLinear(rangeDb_ * amount_);
+        const float amt = amount_.load();
+        const float rDb = rangeDb_.load();
+        const float minGain = dbToLinear(rDb * amt);
 
         for (int32_t i = 0; i < numFrames; ++i) {
             float inL = sanitizeSample(interleaved[i * 2]);
@@ -834,11 +998,14 @@ public:
                 float eCoeff = (level > bandEnv_[b]) ? envAttack_ : envRelease_;
                 bandEnv_[b] = eCoeff * bandEnv_[b] + (1.0f - eCoeff) * level;
 
-                if (enabled_ && !learning_) {
+                if (isOn && !learning_) {
                     if (bandEnv_[b] > 1e-6f && bandEnv_[b] < noiseFloor_[b] * 1.15f) {
                         noiseFloor_[b] = floorTrackCoeff_ * noiseFloor_[b] + (1.0f - floorTrackCoeff_) * bandEnv_[b];
+                    } else if (!hasLearnedFloor_ && bandEnv_[b] > noiseFloor_[b] && bandEnv_[b] < 0.06f) {
+                        // Gently adapt floor upward before user presses Learn for louder room fans/AC
+                        noiseFloor_[b] = std::min(0.06f, floorRiseCoeff_ * noiseFloor_[b] + (1.0f - floorRiseCoeff_) * bandEnv_[b]);
                     }
-                    float thresh = std::max(1e-5f, noiseFloor_[b]) * (1.35f + amount_ * 1.65f);
+                    float thresh = std::max(1e-5f, noiseFloor_[b]) * (1.35f + amt * 1.65f);
                     float upper = thresh * 2.4f;
                     float target = 1.0f;
                     if (bandEnv_[b] <= thresh) {
@@ -866,6 +1033,7 @@ public:
                         noiseFloor_[b] = std::max(1e-5f, rms);
                     }
                     learning_ = false;
+                    hasLearnedFloor_ = true;
                     learnProgress_.store(2.0f);
                 } else {
                     float prog = 1.0f - (static_cast<float>(learnSamplesLeft_) / learnTotalSamples_);
@@ -873,7 +1041,7 @@ public:
                 }
             }
 
-            if (enabled_ && !learning_) {
+            if (isOn && !learning_) {
                 float avgGain = gainSum / static_cast<float>(kNumBands);
                 float finalL = sumWetL + (inL - sumRawL) * avgGain;
                 float finalR = sumWetR + (inR - sumRawR) * avgGain;
@@ -885,9 +1053,9 @@ public:
 
 private:
     float sampleRate_ = 48000.0f;
-    bool enabled_ = false;
-    float amount_ = 0.65f;
-    float rangeDb_ = -24.0f;
+    std::atomic<bool> enabled_{false};
+    std::atomic<float> amount_{0.65f};
+    std::atomic<float> rangeDb_{-24.0f};
 
     std::array<StereoBiquad, kNumBands> bands_;
     std::array<float, kNumBands> bandEnv_{};
@@ -898,8 +1066,10 @@ private:
     float envAttack_ = 0.9f, envRelease_ = 0.999f;
     float gainOpenCoeff_ = 0.9f, gainCloseCoeff_ = 0.999f;
     float floorTrackCoeff_ = 0.9999f;
+    float floorRiseCoeff_ = 0.99999f;
 
     bool learning_ = false;
+    bool hasLearnedFloor_ = false;
     int32_t learnTotalSamples_ = 72000;
     int32_t learnSamplesLeft_ = 0;
     std::atomic<bool> learnRequest_{false};
@@ -907,7 +1077,8 @@ private:
 };
 
 /**
- * Lock-free SPSC ring buffer bridging Android AudioPlaybackCapture thread -> Oboe audio thread.
+ * Lock-free SPSC ring buffer bridging Android AudioPlaybackCapture thread -> Oboe audio thread
+ * with active lag clamping (max ~42ms backlog) so captured YouTube audio stays synced to video.
  */
 class AppCaptureRingBuffer {
 public:
@@ -939,6 +1110,10 @@ public:
         size_t w = writePos_.load(std::memory_order_acquire);
         size_t r = readPos_.load(std::memory_order_relaxed);
         size_t avail = w - r;
+        if (avail > 4096) {
+            r = w - 2048; // keep freshest ~21ms stereo window to stay synced to video
+            avail = 2048;
+        }
         size_t toRead = std::min(count, avail);
         for (size_t i = 0; i < toRead; ++i) {
             out[i] = buffer_[(r + i) & kMask];

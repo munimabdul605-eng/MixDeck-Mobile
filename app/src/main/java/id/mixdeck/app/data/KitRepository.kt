@@ -7,6 +7,7 @@ import id.mixdeck.app.model.MixerPreset
 import id.mixdeck.app.model.PadColorPreset
 import id.mixdeck.app.model.PadPlayMode
 import id.mixdeck.app.model.PadState
+import id.mixdeck.app.model.ReverbType
 import id.mixdeck.app.model.SavedKitSummary
 import id.mixdeck.app.model.WebBookmark
 import id.mixdeck.app.model.defaultBookmarks
@@ -180,6 +181,7 @@ class KitRepository(private val rootDir: File) {
                     put("compRatio", ch.compRatio.toDouble())
                     put("compMakeupDb", ch.compMakeupDb.toDouble())
                     put("reverbEnabled", ch.reverbEnabled)
+                    put("reverbType", ch.reverbType.code)
                     put("reverbRoom", ch.reverbRoom.toDouble())
                     put("reverbDamp", ch.reverbDamp.toDouble())
                     put("reverbWet", ch.reverbWet.toDouble())
@@ -240,6 +242,7 @@ class KitRepository(private val rootDir: File) {
                     compRatio = o.optDouble("compRatio", base.compRatio.toDouble()).toFloat(),
                     compMakeupDb = o.optDouble("compMakeupDb", base.compMakeupDb.toDouble()).toFloat(),
                     reverbEnabled = o.optBoolean("reverbEnabled", base.reverbEnabled),
+                    reverbType = ReverbType.fromCode(o.optInt("reverbType", base.reverbType.code)),
                     reverbRoom = o.optDouble("reverbRoom", base.reverbRoom.toDouble()).toFloat(),
                     reverbDamp = o.optDouble("reverbDamp", base.reverbDamp.toDouble()).toFloat(),
                     reverbWet = o.optDouble("reverbWet", base.reverbWet.toDouble()).toFloat(),

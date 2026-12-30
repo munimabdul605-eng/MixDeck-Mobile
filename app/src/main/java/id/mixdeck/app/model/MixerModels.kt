@@ -45,6 +45,17 @@ enum class PadPlayMode(val code: Int, val shortLabel: String, val fullLabel: Str
     }
 }
 
+enum class ReverbType(val code: Int, val label: String) {
+    ROOM(0, "Room"),
+    PLATE(1, "Plate"),
+    HALL(2, "Hall"),
+    CATHEDRAL(3, "Cathedral");
+
+    companion object {
+        fun fromCode(code: Int): ReverbType = entries.firstOrNull { it.code == code } ?: HALL
+    }
+}
+
 /**
  * WCAG AA verified pad colors (all pairings >= 6.47:1 contrast).
  */
@@ -97,6 +108,7 @@ data class ChannelState(
     val compRatio: Float = 3f,
     val compMakeupDb: Float = 2f,
     val reverbEnabled: Boolean = id == ChannelId.FX_BUS,
+    val reverbType: ReverbType = if (id == ChannelId.FX_BUS) ReverbType.HALL else ReverbType.PLATE,
     val reverbRoom: Float = 0.68f,
     val reverbDamp: Float = 0.35f,
     val reverbWet: Float = if (id == ChannelId.FX_BUS) 0.72f else 0.36f,
@@ -277,7 +289,7 @@ fun builtInMixerPresets(): List<MixerPreset> = listOf(
             ChannelState(id = ChannelId.PADS, faderDb = -2f, compEnabled = false),
             ChannelState(id = ChannelId.BGM, faderDb = -10f, compEnabled = false),
             ChannelState(id = ChannelId.APP, faderDb = -12f, compEnabled = false),
-            ChannelState(id = ChannelId.FX_BUS, faderDb = -6f, reverbEnabled = true, reverbRoom = 0.45f, reverbDamp = 0.48f, reverbWet = 0.65f, compEnabled = false),
+            ChannelState(id = ChannelId.FX_BUS, faderDb = -6f, reverbEnabled = true, reverbType = ReverbType.ROOM, reverbRoom = 0.45f, reverbDamp = 0.48f, reverbWet = 0.65f, compEnabled = false),
             ChannelState(id = ChannelId.MASTER, faderDb = 0f, compEnabled = false)
         )
     ),
@@ -301,6 +313,7 @@ fun builtInMixerPresets(): List<MixerPreset> = listOf(
                 compRatio = 3.5f,
                 compMakeupDb = 3.5f,
                 reverbEnabled = true,
+                reverbType = ReverbType.PLATE,
                 reverbRoom = 0.68f,
                 reverbDamp = 0.30f,
                 reverbWet = 0.28f,
@@ -313,6 +326,7 @@ fun builtInMixerPresets(): List<MixerPreset> = listOf(
                 id = ChannelId.FX_BUS,
                 faderDb = -1.5f,
                 reverbEnabled = true,
+                reverbType = ReverbType.HALL,
                 reverbRoom = 0.82f,
                 reverbDamp = 0.26f,
                 reverbWet = 0.86f,
@@ -352,7 +366,7 @@ fun builtInMixerPresets(): List<MixerPreset> = listOf(
             ChannelState(id = ChannelId.PADS, faderDb = 0f, compEnabled = false),
             ChannelState(id = ChannelId.BGM, faderDb = -8f, compEnabled = false),
             ChannelState(id = ChannelId.APP, faderDb = -12f, compEnabled = false),
-            ChannelState(id = ChannelId.FX_BUS, faderDb = -3f, reverbEnabled = true, reverbRoom = 0.62f, reverbDamp = 0.36f, reverbWet = 0.72f, compEnabled = false),
+            ChannelState(id = ChannelId.FX_BUS, faderDb = -3f, reverbEnabled = true, reverbType = ReverbType.PLATE, reverbRoom = 0.62f, reverbDamp = 0.36f, reverbWet = 0.72f, compEnabled = false),
             ChannelState(id = ChannelId.MASTER, faderDb = 0f, compEnabled = false)
         )
     ),
@@ -417,7 +431,7 @@ fun builtInMixerPresets(): List<MixerPreset> = listOf(
             ChannelState(id = ChannelId.PADS, faderDb = 0f, compEnabled = false),
             ChannelState(id = ChannelId.BGM, faderDb = -9f, compEnabled = false),
             ChannelState(id = ChannelId.APP, faderDb = -12f, compEnabled = false),
-            ChannelState(id = ChannelId.FX_BUS, faderDb = -5f, reverbEnabled = true, reverbRoom = 0.42f, reverbDamp = 0.55f, reverbWet = 0.65f, compEnabled = false),
+            ChannelState(id = ChannelId.FX_BUS, faderDb = -5f, reverbEnabled = true, reverbType = ReverbType.ROOM, reverbRoom = 0.42f, reverbDamp = 0.55f, reverbWet = 0.65f, compEnabled = false),
             ChannelState(id = ChannelId.MASTER, faderDb = 0f, compEnabled = false)
         )
     ),

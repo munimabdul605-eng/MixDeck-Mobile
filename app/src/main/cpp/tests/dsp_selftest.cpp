@@ -306,7 +306,7 @@ int main() {
     for (int sr : {44100, 48000}) {
         StereoReverb revSr;
         revSr.prepare(static_cast<float>(sr));
-        revSr.setParams(true, 0.80f, 0.25f, 0.60f);
+        revSr.setParams(true, 2, 0.80f, 0.25f, 0.60f);
         std::vector<float> tone(sr * 2, 0.0f);
         for (int i = 0; i < sr / 4; ++i) {
             float v = 0.6f * std::sin(2.0f * kPi * 523.25f * i / sr);
@@ -314,6 +314,119 @@ int main() {
         }
         revSr.processStereo(tone.data(), sr);
         assert(rmsOf(tone) > 0.04f);
+    }
+
+    // 14. All 4 Reverb modes (Room, Plate, Hall, Cathedral) finite + Cathedral tail > Room tail
+    {
+        float roomTailRms = 0.0f;
+        float cathedralTailRms = 0.0f;
+        for (int mode = 0; mode < 4; ++mode) {
+            StereoReverb revMode;
+            revMode.prepare(kSr);
+            revMode.setWetOnly(true);
+            revMode.setParams(true, mode, 0.72f, 0.30f, 0.80f);
+            std::vector<float> buf(kSr * 2, 0.0f);
+            for (int f = 0; f < 2400; ++f) {
+                float v = 0.5f * std::sin(2.0f * kPi * 440.0f * f / kSr);
+                buf[f * 2] = buf[f * 2 + 1] = v;
+            }
+            revMode.processStereo(buf.data(), kSr);
+            std::vector<float> lateTail(buf.begin() + (kSr / 2) * 2, buf.end());
+            float r = rmsOf(lateTail);
+            assert(std::isfinite(r) && r > 0.002f);
+            if (mode == 0) roomTailRms = r;
+            if (mode == 3) cathedralTailRms = r;
+        }
+        assert(cathedralTailRms > roomTailRms * 10.0f);
+    }
+
+    // 15. NoiseGate 4dB hysteresis: opens at thresh+2dB, stays open at thresh-2dB, closes at thresh-8dB
+    {
+        NoiseGate gate;
+        gate.prepare(kSr);
+        gate.setParams(true, -20.0f); // open thresh ~0.1, close thresh -24dB ~0.0631
+
+        std::vector<float> openBuf(4096 * 2, 0.126f); // -18 dBFS (above -20 dB)
+        gate.processStereo(openBuf.data(), 4096);
+        assert(std::fabs(openBuf[4095 * 2]) > 0.11f);
+
+        std::vector<float> hystBuf(4096 * 2, 0.0794f); // -22 dBFS (between -24 and -20)
+        gate.processStereo(hystBuf.data(), 4096);
+        assert(std::fabs(hystBuf[4095 * 2]) > 0.07f); // hysteresis holds open
+
+        std::vector<float> lowBuf(16384 * 2, 0.0398f); // -28 dBFS (below -24 dB)
+        gate.processStereo(lowBuf.data(), 16384);
+        assert(std::fabs(lowBuf[16383 * 2]) < 0.002f); // closes smoothly to soft floor
+    }
+
+    // 16. Compressor 6dB soft-knee gently compresses right at threshold (over = 0 dB)
+    {
+        Compressor comp;
+        comp.prepare(kSr);
+        comp.setParams(true, -18.0f, 6.0f, 0.0f);
+        float threshAmp = dbToLinear(-18.0f);
+        std::vector<float> atThresh(4096 * 2, threshAmp);
+        comp.processStereo(atThresh.data(), 4096);
+        assert(comp.getLastGainReductionDb() > 0.45f);
+    }
+
+    // 17. StereoDelay warm feedback shapes highs (10kHz repeat softer than 1kHz repeat) + live time sweep finite
+    {
+        auto measureSecondRepeat = [&](float freqHz) -> float {
+            StereoDelay dly;
+            dly.prepare(kSr);
+            dly.setWetOnly(true);
+            dly.setParams(true, 40.0f, 0.70f, false, 1.0f);
+            std::vector<float> buf(9600 * 2, 0.0f);
+            for (int f = 0; f < 480; ++f) {
+                float s = 0.6f * std::sin(2.0f * kPi * freqHz * f / kSr);
+                buf[f * 2] = buf[f * 2 + 1] = s;
+            }
+            dly.processStereo(buf.data(), 9600);
+            // Check second repeat (~80ms = frame 3840..4800) where feedback filter has acted
+            std::vector<float> rep2(buf.begin() + 3840 * 2, buf.begin() + 4800 * 2);
+            return rmsOf(rep2);
+        };
+        float r1k = measureSecondRepeat(1000.0f);
+        float r10k = measureSecondRepeat(10000.0f);
+        assert(r1k > r10k * 1.4f);
+
+        // Sweeping DelayTime live stays finite and click-safe
+        StereoDelay sweepDly;
+        sweepDly.prepare(kSr);
+        sweepDly.setParams(true, 60.0f, 0.4f, true, 0.5f);
+        std::vector<float> chunk(512 * 2, 0.3f);
+        for (int step = 0; step < 10; ++step) {
+            sweepDly.setParams(true, 60.0f + step * 35.0f, 0.4f, true, 0.5f);
+            sweepDly.processStereo(chunk.data(), 512);
+            assert(std::isfinite(rmsOf(chunk)));
+        }
+    }
+
+    // 18. AppCaptureRingBuffer active lag clamp + VoiceDenoiser auto-adapt noise floor before Learn
+    {
+        AppCaptureRingBuffer ring;
+        ring.clear();
+        std::vector<float> oldData(8192, 0.1f);
+        for (int i = 4096; i < 8192; ++i) oldData[i] = 0.77f;
+        ring.push(oldData.data(), oldData.size());
+        std::vector<float> out(512, 0.0f);
+        ring.pop(out.data(), out.size());
+        // Must drop stale 0.1f backlog and jump into fresh ~21ms tail (0.77f)
+        assert(std::fabs(out[0] - 0.77f) < 1e-5f);
+
+        VoiceDenoiser vdAuto;
+        vdAuto.prepare(kSr);
+        vdAuto.setParams(true, 0.90f, -24.0f); // No Learn called!
+        const int adaptFrames = static_cast<int>(kSr * 2.5f);
+        std::vector<float> steadyFan(adaptFrames * 2);
+        for (int i = 0; i < adaptFrames; ++i) {
+            float n = ((static_cast<uint32_t>(i * 1103515245U + 12345U) >> 16) / 32768.0f - 1.0f) * 0.03f;
+            steadyFan[i * 2] = steadyFan[i * 2 + 1] = n;
+        }
+        vdAuto.processStereo(steadyFan.data(), adaptFrames);
+        std::vector<float> lateFan(steadyFan.begin() + (adaptFrames - 4096) * 2, steadyFan.end());
+        assert(rmsOf(lateFan) < 0.012f); // auto-adapted down from 0.0173 RMS without Learn
     }
 
     std::cout << "MixDeck C++ DSP self-test PASSED" << std::endl;

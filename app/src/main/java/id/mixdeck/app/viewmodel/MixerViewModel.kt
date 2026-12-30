@@ -107,12 +107,14 @@ class MixerViewModel internal constructor(
 
     fun refreshAudioDevices() {
         val ctx = getApplication<Application>()
+        val selectedOut = _uiState.value.selectedOutputDeviceId
         _uiState.update {
             it.copy(
                 inputDevices = AudioDeviceHelper.listInputDevices(ctx),
                 outputDevices = AudioDeviceHelper.listOutputDevices(ctx)
             )
         }
+        engine.setOutputBluetoothMode(AudioDeviceHelper.isBluetoothOutputActive(ctx, selectedOut))
     }
 
     fun refreshInstalledMusicApps() {
@@ -339,7 +341,9 @@ class MixerViewModel internal constructor(
     }
 
     fun selectOutputDevice(deviceId: Int) {
+        val ctx = getApplication<Application>()
         engine.setOutputDevice(deviceId)
+        engine.setOutputBluetoothMode(AudioDeviceHelper.isBluetoothOutputActive(ctx, deviceId))
         _uiState.update { it.copy(selectedOutputDeviceId = deviceId) }
     }
 
@@ -763,11 +767,15 @@ class MixerViewModel internal constructor(
     }
 
     private fun syncAllToNative() {
+        val ctx = getApplication<Application>()
         _uiState.value.channels.forEach { pushChannelToNative(it) }
         _uiState.value.pads.forEach {
             engine.setPadParams(it.index, it.volume, it.mode.code, it.chokeGroup)
         }
         engine.setMicMonitorEnabled(_uiState.value.micMonitorEnabled)
+        engine.setOutputBluetoothMode(
+            AudioDeviceHelper.isBluetoothOutputActive(ctx, _uiState.value.selectedOutputDeviceId)
+        )
     }
 
     private fun pushChannelToNative(ch: ChannelState) {
@@ -784,7 +792,7 @@ class MixerViewModel internal constructor(
         engine.setChannelDenoise(i, ch.denoiseEnabled, ch.denoiseAmount, ch.denoiseRangeDb)
         engine.setChannelGate(i, ch.gateEnabled, ch.gateThresholdDb)
         engine.setChannelCompressor(i, ch.compEnabled, ch.compThresholdDb, ch.compRatio, ch.compMakeupDb)
-        engine.setChannelReverb(i, ch.reverbEnabled, ch.reverbRoom, ch.reverbDamp, ch.reverbWet)
+        engine.setChannelReverb(i, ch.reverbEnabled, ch.reverbType.code, ch.reverbRoom, ch.reverbDamp, ch.reverbWet)
         engine.setChannelDelay(i, ch.delayEnabled, ch.delayTimeMs, ch.delayFeedback, ch.delayPingPong, ch.delayWet)
     }
 

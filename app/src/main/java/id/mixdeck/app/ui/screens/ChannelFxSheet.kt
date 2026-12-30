@@ -60,6 +60,7 @@ import id.mixdeck.app.model.ChannelMeterData
 import id.mixdeck.app.model.ChannelState
 import id.mixdeck.app.model.FxTab
 import id.mixdeck.app.model.MixerMath
+import id.mixdeck.app.model.ReverbType
 import id.mixdeck.app.ui.components.LabeledSlider
 import id.mixdeck.app.ui.components.TactileToggleButton
 import id.mixdeck.app.ui.theme.MixDeckColors
@@ -514,6 +515,23 @@ private fun TimeFxTabContent(
 ) {
     SectionToggleHeader("Insert Reverb", ch.reverbEnabled) { checked ->
         onUpdate { it.copy(reverbEnabled = checked) }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        ReverbType.entries.forEach { rType ->
+            TactileToggleButton(
+                label = rType.label,
+                active = ch.reverbType == rType,
+                activeBg = MixDeckColors.AccentAmber,
+                activeFg = MixDeckColors.ConsoleGround,
+                onClick = { onUpdate { it.copy(reverbType = rType, reverbEnabled = true) } },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("reverb_type_${rType.name}")
+            )
+        }
     }
     LabeledSlider(
         label = "Room Size",

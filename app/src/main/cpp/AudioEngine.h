@@ -46,6 +46,12 @@ public:
         StereoReverb reverb;
         StereoDelay delay;
         ChannelMeter meter;
+
+        // Audio-thread smoothed scalar parameters (anti-zipper)
+        float smPreScale = 1.0f;
+        float smPanL = 1.0f;
+        float smPanR = 1.0f;
+        float smSend = 0.0f;
     };
 
     AudioEngine();
@@ -59,6 +65,7 @@ public:
     void setMicMonitorEnabled(bool enabled) { micMonitorEnabled_.store(enabled); }
     void setInputDeviceId(int32_t deviceId);
     void setOutputDeviceId(int32_t deviceId);
+    void setOutputBluetoothMode(bool isBluetooth);
 
     // Channel DSP & Strip setters
     void setChannelGain(int ch, float db);
@@ -74,7 +81,7 @@ public:
     void startChannelDenoiseLearn(int ch);
     void setChannelGate(int ch, bool gateOn, float thresholdDb);
     void setChannelCompressor(int ch, bool compOn, float thresholdDb, float ratio, float makeupDb);
-    void setChannelReverb(int ch, bool revOn, float room, float damp, float wet);
+    void setChannelReverb(int ch, bool revOn, int mode, float room, float damp, float wet);
     void setChannelDelay(int ch, bool dlyOn, float timeMs, float feedback, bool pingPong, float wet);
     void resetAllClips();
 
@@ -121,6 +128,7 @@ private:
     std::atomic<bool> micMonitorEnabled_{false};
     std::atomic<int32_t> inputDeviceId_{0};
     std::atomic<int32_t> outputDeviceId_{0};
+    std::atomic<bool> outputBluetoothMode_{false};
 
     std::atomic<int32_t> sampleRate_{48000};
     std::atomic<int32_t> framesPerBurst_{192};
@@ -128,6 +136,8 @@ private:
     std::atomic<float> measuredLatencyMs_{0.0f};
     std::atomic<bool> inputPrimed_{false};
     int32_t latencyPollCounter_ = 0;
+    float paramSmoothCoeff_ = 0.996f;
+    float smMasterGain_ = 1.0f;
     int lastPreparedSampleRate_ = 0;
 
     std::array<ChannelStrip, kNumChannels> channels_;
