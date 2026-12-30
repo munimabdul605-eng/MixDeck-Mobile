@@ -93,6 +93,27 @@ public:
         stopAllRequested_.store(true);
     }
 
+    void restoreStarterKit() {
+        {
+            std::lock_guard<std::mutex> lock(queueMutex_);
+            pendingTriggers_.clear();
+        }
+        {
+            std::lock_guard<std::mutex> lock(slotMutex_);
+            for (auto& slot : slots_) {
+                slot.pcm.reset();
+                slot.volume = 1.0f;
+                slot.mode = ModeOneShot;
+                slot.chokeGroup = 0;
+            }
+        }
+        stopAllRequested_.store(true);
+        activePadsMask_.store(0);
+        starterInitialized_ = false;
+        initStarterKit(sampleRate_);
+        starterInitialized_ = true;
+    }
+
     uint64_t getActivePadsMask() const {
         return activePadsMask_.load();
     }

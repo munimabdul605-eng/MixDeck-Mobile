@@ -40,6 +40,7 @@ public:
     enum class Type {
         HighPass,
         LowPass,
+        BandPass,
         LowShelf,
         Peaking,
         HighShelf
@@ -72,6 +73,15 @@ public:
                 b0 = (1.0 - cosW0) * 0.5;
                 b1 = 1.0 - cosW0;
                 b2 = (1.0 - cosW0) * 0.5;
+                a0 = 1.0 + alpha;
+                a1 = -2.0 * cosW0;
+                a2 = 1.0 - alpha;
+                break;
+            }
+            case Type::BandPass: {
+                b0 = alpha;
+                b1 = 0.0;
+                b2 = -alpha;
                 a0 = 1.0 + alpha;
                 a1 = -2.0 * cosW0;
                 a2 = 1.0 - alpha;
@@ -641,6 +651,212 @@ private:
     std::atomic<float> rmsL_{0.0f}, rmsR_{0.0f};
     std::atomic<float> holdL_{0.0f}, holdR_{0.0f};
     std::atomic<bool> clip_{false};
+};
+
+/**
+ * Zero-latency 6-band adaptive Voice Denoiser with 1.5s room-noise Learn profiler.
+ * Zero allocations inside processStereo().
+ */
+class VoiceDenoiser {
+public:
+    static constexpr int kNumBands = 6;
+
+    void prepare(float sampleRate) {
+        sampleRate_ = std::max(8000.0f, sampleRate);
+        const float freqs[kNumBands] = {120.0f, 300.0f, 700.0f, 1600.0f, 3800.0f, 7500.0f};
+        for (int b = 0; b < kNumBands; ++b) {
+            bands_[b].setParams(StereoBiquad::Type::BandPass, sampleRate_, freqs[b], 1.0f, 0.0f);
+            bands_[b].reset();
+            bandEnv_[b] = 0.0f;
+            bandGain_[b] = 1.0f;
+            noiseFloor_[b] = 0.004f;
+            learnSumSq_[b] = 0.0;
+        }
+        envAttack_ = std::exp(-1.0f / (0.002f * sampleRate_));
+        envRelease_ = std::exp(-1.0f / (0.045f * sampleRate_));
+        gainOpenCoeff_ = std::exp(-1.0f / (0.003f * sampleRate_));
+        gainCloseCoeff_ = std::exp(-1.0f / (0.065f * sampleRate_));
+        floorTrackCoeff_ = std::exp(-1.0f / (2.0f * sampleRate_));
+        learnTotalSamples_ = std::max(1, static_cast<int32_t>(1.5f * sampleRate_));
+        learning_ = false;
+        learnSamplesLeft_ = 0;
+        learnProgress_.store(-1.0f);
+    }
+
+    void setParams(bool enabled, float amount, float rangeDb) {
+        enabled_ = enabled;
+        amount_ = clampFloat(amount, 0.0f, 1.0f);
+        rangeDb_ = clampFloat(rangeDb, -40.0f, -6.0f);
+    }
+
+    void startLearn() {
+        learnRequest_.store(true);
+    }
+
+    float getLearnProgress() const {
+        return learnProgress_.load();
+    }
+
+    inline void processStereo(float* interleaved, int32_t numFrames) {
+        if (learnRequest_.exchange(false)) {
+            learning_ = true;
+            learnSamplesLeft_ = learnTotalSamples_;
+            for (int b = 0; b < kNumBands; ++b) learnSumSq_[b] = 0.0;
+            learnProgress_.store(0.0f);
+        }
+
+        if (!enabled_ && !learning_) {
+            return;
+        }
+
+        float minGain = dbToLinear(rangeDb_ * amount_);
+
+        for (int32_t i = 0; i < numFrames; ++i) {
+            float inL = sanitizeSample(interleaved[i * 2]);
+            float inR = sanitizeSample(interleaved[i * 2 + 1]);
+
+            float outL = 0.0f;
+            float outR = 0.0f;
+
+            for (int b = 0; b < kNumBands; ++b) {
+                float bL = inL;
+                float bR = inR;
+                bands_[b].processSample(bL, bR);
+
+                if (learning_) {
+                    learnSumSq_[b] += 0.5 * (static_cast<double>(bL) * bL + static_cast<double>(bR) * bR);
+                }
+
+                float level = std::max(std::fabs(bL), std::fabs(bR));
+                float eCoeff = (level > bandEnv_[b]) ? envAttack_ : envRelease_;
+                bandEnv_[b] = eCoeff * bandEnv_[b] + (1.0f - eCoeff) * level;
+
+                if (enabled_ && !learning_) {
+                    if (bandEnv_[b] > 1e-6f && bandEnv_[b] < noiseFloor_[b] * 1.15f) {
+                        noiseFloor_[b] = floorTrackCoeff_ * noiseFloor_[b] + (1.0f - floorTrackCoeff_) * bandEnv_[b];
+                    }
+                    float thresh = std::max(1e-5f, noiseFloor_[b]) * (1.35f + amount_ * 1.65f);
+                    float upper = thresh * 2.4f;
+                    float target = 1.0f;
+                    if (bandEnv_[b] <= thresh) {
+                        target = minGain;
+                    } else if (bandEnv_[b] < upper) {
+                        float t = (bandEnv_[b] - thresh) / std::max(1e-6f, upper - thresh);
+                        target = minGain + t * (1.0f - minGain);
+                    }
+                    float gCoeff = (target > bandGain_[b]) ? gainOpenCoeff_ : gainCloseCoeff_;
+                    bandGain_[b] = gCoeff * bandGain_[b] + (1.0f - gCoeff) * target;
+
+                    outL += bL * bandGain_[b];
+                    outR += bR * bandGain_[b];
+                }
+            }
+
+            if (learning_) {
+                --learnSamplesLeft_;
+                if (learnSamplesLeft_ <= 0) {
+                    for (int b = 0; b < kNumBands; ++b) {
+                        float rms = static_cast<float>(std::sqrt(learnSumSq_[b] / learnTotalSamples_));
+                        noiseFloor_[b] = std::max(1e-5f, rms);
+                    }
+                    learning_ = false;
+                    learnProgress_.store(2.0f);
+                } else {
+                    float prog = 1.0f - (static_cast<float>(learnSamplesLeft_) / learnTotalSamples_);
+                    learnProgress_.store(clampFloat(prog, 0.0f, 0.99f));
+                }
+            }
+
+            if (enabled_ && !learning_) {
+                interleaved[i * 2] = sanitizeSample(outL);
+                interleaved[i * 2 + 1] = sanitizeSample(outR);
+            }
+        }
+    }
+
+private:
+    float sampleRate_ = 48000.0f;
+    bool enabled_ = false;
+    float amount_ = 0.65f;
+    float rangeDb_ = -24.0f;
+
+    std::array<StereoBiquad, kNumBands> bands_;
+    std::array<float, kNumBands> bandEnv_{};
+    std::array<float, kNumBands> bandGain_{};
+    std::array<float, kNumBands> noiseFloor_{};
+    std::array<double, kNumBands> learnSumSq_{};
+
+    float envAttack_ = 0.9f, envRelease_ = 0.999f;
+    float gainOpenCoeff_ = 0.9f, gainCloseCoeff_ = 0.999f;
+    float floorTrackCoeff_ = 0.9999f;
+
+    bool learning_ = false;
+    int32_t learnTotalSamples_ = 72000;
+    int32_t learnSamplesLeft_ = 0;
+    std::atomic<bool> learnRequest_{false};
+    std::atomic<float> learnProgress_{-1.0f};
+};
+
+/**
+ * Lock-free SPSC ring buffer bridging Android AudioPlaybackCapture thread -> Oboe audio thread.
+ */
+class AppCaptureRingBuffer {
+public:
+    static constexpr size_t kCapacity = 32768; // power of 2 (~340ms stereo @ 48kHz)
+    static constexpr size_t kMask = kCapacity - 1;
+
+    void clear() {
+        readPos_.store(0, std::memory_order_relaxed);
+        writePos_.store(0, std::memory_order_relaxed);
+        framesSinceWrite_.store(48000, std::memory_order_relaxed);
+    }
+
+    void push(const float* data, size_t count) {
+        if (!data || count == 0) return;
+        size_t w = writePos_.load(std::memory_order_relaxed);
+        size_t r = readPos_.load(std::memory_order_acquire);
+        size_t freeSpace = (kCapacity - 1) - (w - r);
+        size_t toWrite = std::min(count, freeSpace);
+        for (size_t i = 0; i < toWrite; ++i) {
+            buffer_[(w + i) & kMask] = sanitizeSample(data[i]);
+        }
+        writePos_.store(w + toWrite, std::memory_order_release);
+        if (toWrite > 0) {
+            framesSinceWrite_.store(0, std::memory_order_relaxed);
+        }
+    }
+
+    void pop(float* out, size_t count) {
+        size_t w = writePos_.load(std::memory_order_acquire);
+        size_t r = readPos_.load(std::memory_order_relaxed);
+        size_t avail = w - r;
+        size_t toRead = std::min(count, avail);
+        for (size_t i = 0; i < toRead; ++i) {
+            out[i] = buffer_[(r + i) & kMask];
+        }
+        for (size_t i = toRead; i < count; ++i) {
+            out[i] = 0.0f;
+        }
+        readPos_.store(r + toRead, std::memory_order_release);
+        if (toRead > 0) {
+            framesSinceWrite_.store(0, std::memory_order_relaxed);
+        } else {
+            int32_t prev = framesSinceWrite_.load(std::memory_order_relaxed);
+            if (prev < 48000) {
+                framesSinceWrite_.store(prev + static_cast<int32_t>(count / 2), std::memory_order_relaxed);
+            }
+        }
+    }
+
+    bool isActive() const {
+        return framesSinceWrite_.load(std::memory_order_relaxed) < 24000;
+    }
+
+private:
+    std::array<float, kCapacity> buffer_{};
+    std::atomic<size_t> writePos_{0};
+    std::atomic<size_t> readPos_{0};
+    std::atomic<int32_t> framesSinceWrite_{48000};
 };
 
 } // namespace mixdeck

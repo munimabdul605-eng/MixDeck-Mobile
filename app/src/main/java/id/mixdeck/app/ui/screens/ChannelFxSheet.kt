@@ -16,6 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +40,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,12 +61,16 @@ import kotlin.math.exp
 fun ChannelFxSheet(
     channel: ChannelState,
     meter: ChannelMeterData,
+    denoiseLearnProgress: Float,
     initialTab: FxTab,
     onDismiss: () -> Unit,
+    onStartDenoiseLearn: () -> Unit,
     onUpdate: ((ChannelState) -> ChannelState) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var activeTab by remember(channel.id, initialTab) { mutableStateOf(initialTab) }
+    val cfg = LocalConfiguration.current
+    val isShortLandscape = cfg.screenHeightDp < 500
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -74,8 +82,8 @@ fun ChannelFxSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isShortLandscape) 8.dp else 12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -85,7 +93,7 @@ fun ChannelFxSheet(
                 Column {
                     Text(
                         text = "${channel.id.fullName} DSP",
-                        fontSize = 18.sp,
+                        fontSize = if (isShortLandscape) 16.sp else 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = MixDeckColors.TextPrimary
                     )
@@ -110,7 +118,10 @@ fun ChannelFxSheet(
                         activeBg = MixDeckColors.AccentAmber,
                         activeFg = MixDeckColors.ConsoleGround,
                         onClick = { activeTab = tab },
-                        modifier = Modifier.weight(1f)
+                        minHeight = if (isShortLandscape) 38.dp else 44.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("fx_tab_${tab.name}")
                     )
                 }
             }
@@ -119,12 +130,12 @@ fun ChannelFxSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 when (activeTab) {
                     FxTab.INPUT -> InputTabContent(channel, onUpdate)
-                    FxTab.EQ -> EqTabContent(channel, onUpdate)
-                    FxTab.DYN -> DynamicsTabContent(channel, meter, onUpdate)
+                    FxTab.EQ -> EqTabContent(channel, isShortLandscape, onUpdate)
+                    FxTab.DYN -> DynamicsTabContent(channel, meter, denoiseLearnProgress, onStartDenoiseLearn, onUpdate)
                     FxTab.FX -> TimeFxTabContent(channel, onUpdate)
                 }
             }
@@ -197,7 +208,7 @@ private fun InputTabContent(
         )
     }
 
-    if (ch.id.index <= ChannelId.BGM.index) {
+    if (ch.id.index <= ChannelId.APP.index) {
         LabeledSlider(
             label = "Send to FX Bus",
             valueText = "${(ch.sendLevel * 100).toInt()}%",
@@ -229,13 +240,14 @@ private fun InputTabContent(
 @Composable
 private fun EqTabContent(
     ch: ChannelState,
+    compact: Boolean,
     onUpdate: ((ChannelState) -> ChannelState) -> Unit
 ) {
     SectionToggleHeader("3-Band Parametric EQ", ch.eqEnabled) { checked ->
         onUpdate { it.copy(eqEnabled = checked) }
     }
 
-    EqCurveCanvas(ch = ch)
+    EqCurveCanvas(ch = ch, heightDp = if (compact) 76 else 110)
 
     LabeledSlider(
         label = "Low Shelf (100 Hz)",
@@ -269,11 +281,11 @@ private fun EqTabContent(
 }
 
 @Composable
-private fun EqCurveCanvas(ch: ChannelState) {
+private fun EqCurveCanvas(ch: ChannelState, heightDp: Int) {
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(110.dp)
+            .height(heightDp.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(MixDeckColors.ConsoleGround)
             .border(1.dp, MixDeckColors.ControlBorder, RoundedCornerShape(8.dp))
@@ -289,7 +301,6 @@ private fun EqCurveCanvas(ch: ChannelState) {
         val steps = 64
         for (i in 0..steps) {
             val u = i.toFloat() / steps
-            // Log-like band influence across 20Hz..20kHz normalized [0..1]
             val lowW = 1f / (1f + exp(((u - 0.25f) * 10f).toDouble()).toFloat())
             val midW = exp(-((u - 0.55f) * 4.5f) * ((u - 0.55f) * 4.5f))
             val highW = 1f / (1f + exp((-(u - 0.78f) * 10f).toDouble()).toFloat())
@@ -318,8 +329,75 @@ private fun EqCurveCanvas(ch: ChannelState) {
 private fun DynamicsTabContent(
     ch: ChannelState,
     meter: ChannelMeterData,
+    denoiseLearnProgress: Float,
+    onStartDenoiseLearn: () -> Unit,
     onUpdate: ((ChannelState) -> ChannelState) -> Unit
 ) {
+    // Voice Denoise (Zero-Latency Multi-Band + Learn Room Noise)
+    SectionToggleHeader("Voice Denoise (Zero-Latency)", ch.denoiseEnabled) { checked ->
+        onUpdate { it.copy(denoiseEnabled = checked) }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Button(
+            onClick = onStartDenoiseLearn,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MixDeckColors.SoloCyan,
+                contentColor = MixDeckColors.ConsoleGround
+            ),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier
+                .height(44.dp)
+                .testTag("btn_denoise_learn")
+        ) {
+            val label = when {
+                denoiseLearnProgress in 0f..1f -> "Learning ${(denoiseLearnProgress * 100).toInt()}%"
+                denoiseLearnProgress >= 1.5f -> "Re-Learn Noise"
+                else -> "Learn Room Noise"
+            }
+            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        }
+        Text(
+            text = when {
+                denoiseLearnProgress in 0f..1f -> "Keep silent for 1.5s..."
+                denoiseLearnProgress >= 1.5f -> "Noise profile ready"
+                else -> "Sample room noise while silent"
+            },
+            fontSize = 11.sp,
+            color = if (denoiseLearnProgress >= 1.5f) MixDeckColors.MeterGreen else MixDeckColors.TextSecondary,
+            modifier = Modifier.weight(1f)
+        )
+    }
+    if (denoiseLearnProgress in 0f..1f) {
+        LinearProgressIndicator(
+            progress = { denoiseLearnProgress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp)),
+            color = MixDeckColors.SoloCyan,
+            trackColor = MixDeckColors.ConsoleGround
+        )
+    }
+    LabeledSlider(
+        label = "Denoise Amount",
+        valueText = "${(ch.denoiseAmount * 100).toInt()}%",
+        value = ch.denoiseAmount,
+        valueRange = 0f..1f,
+        onValueChange = { v -> onUpdate { it.copy(denoiseAmount = v) } }
+    )
+    LabeledSlider(
+        label = "Max Reduction (Range)",
+        valueText = "${ch.denoiseRangeDb.toInt()} dB",
+        value = ch.denoiseRangeDb,
+        valueRange = -40f..-6f,
+        onValueChange = { v -> onUpdate { it.copy(denoiseRangeDb = v) } }
+    )
+
+    Spacer(Modifier.height(4.dp))
     SectionToggleHeader("Noise Gate", ch.gateEnabled) { checked ->
         onUpdate { it.copy(gateEnabled = checked) }
     }

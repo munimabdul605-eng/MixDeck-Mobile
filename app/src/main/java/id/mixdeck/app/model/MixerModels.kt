@@ -10,8 +10,9 @@ enum class ChannelId(val index: Int, val shortLabel: String, val fullName: Strin
     MIC(0, "MIC", "Microphone"),
     PADS(1, "PADS", "Sample Pads"),
     BGM(2, "BGM", "BGM Player"),
-    FX_BUS(3, "FX", "FX Bus"),
-    MASTER(4, "MASTER", "Master Out");
+    APP(3, "APP", "App Capture"),
+    FX_BUS(4, "FX", "FX Bus"),
+    MASTER(5, "MASTER", "Master Out");
 
     companion object {
         fun fromIndex(idx: Int): ChannelId = entries.firstOrNull { it.index == idx } ?: MASTER
@@ -22,6 +23,7 @@ enum class DockTab(val label: String) {
     MIXER("Mixer"),
     PADS("Pads"),
     EASY("Easy"),
+    WEB("Web"),
     METER("Meter"),
     AUDIO("Audio")
 }
@@ -69,7 +71,7 @@ enum class PadColorPreset(
 data class ChannelState(
     val id: ChannelId,
     val gainDb: Float = 0f,
-    val faderDb: Float = 0f,
+    val faderDb: Float = if (id == ChannelId.APP) -12f else 0f,
     val pan: Float = 0f,
     val mute: Boolean = false,
     val solo: Boolean = false,
@@ -85,6 +87,9 @@ data class ChannelState(
     val eqLowDb: Float = 0f,
     val eqMidDb: Float = 0f,
     val eqHighDb: Float = 0f,
+    val denoiseEnabled: Boolean = false,
+    val denoiseAmount: Float = 0.65f,
+    val denoiseRangeDb: Float = -24f,
     val gateEnabled: Boolean = false,
     val gateThresholdDb: Float = -42f,
     val compEnabled: Boolean = id == ChannelId.MIC,
@@ -127,6 +132,11 @@ data class BgmState(
     val preDuckFaderDb: Float = 0f
 )
 
+data class WebBookmark(
+    val title: String,
+    val url: String
+)
+
 data class ControlKeyConfig(
     val id: String,
     val label: String,
@@ -157,8 +167,10 @@ data class EngineTelemetry(
     val framesPerBurst: Int = 192,
     val estimatedLatencyMs: Float = 0f,
     val xrunCount: Int = 0,
-    val channels: List<ChannelMeterData> = List(5) { ChannelMeterData() },
-    val activePadsMask: Long = 0L
+    val channels: List<ChannelMeterData> = List(6) { ChannelMeterData() },
+    val activePadsMask: Long = 0L,
+    val denoiseLearnProgress: Float = -1f,
+    val appCaptureActive: Boolean = false
 )
 
 sealed interface ImportStatus {
@@ -176,14 +188,14 @@ data class SavedKitSummary(
 
 data class MixerUiState(
     val activeTab: DockTab = DockTab.MIXER,
-    val selectedPadBank: Int = 0, // 0=A, 1=B, 2=C, 3=D
+    val selectedPadBank: Int = 0,
     val padEditMode: Boolean = false,
     val channels: List<ChannelState> = defaultChannels(),
     val pads: List<PadState> = defaultPads(),
     val bgm: BgmState = BgmState(),
     val telemetry: EngineTelemetry = EngineTelemetry(),
     val micPermissionGranted: Boolean = false,
-    val micMonitorEnabled: Boolean = true,
+    val micMonitorEnabled: Boolean = false,
     val inputDevices: List<AudioDeviceItem> = emptyList(),
     val outputDevices: List<AudioDeviceItem> = emptyList(),
     val selectedInputDeviceId: Int = 0,
@@ -192,6 +204,12 @@ data class MixerUiState(
     val savedKits: List<SavedKitSummary> = emptyList(),
     val activeKitName: String = "Starter Kit",
     val controlKeys: List<ControlKeyConfig> = defaultControlKeys(),
+    val webUrl: String = "https://m.youtube.com",
+    val webDesktopMode: Boolean = false,
+    val bookmarks: List<WebBookmark> = defaultBookmarks(),
+    val easyShowWebPlayer: Boolean = false,
+    val appCaptureRunning: Boolean = false,
+    val appCaptureError: String? = null,
     val editingChannelFx: Pair<ChannelId, FxTab>? = null,
     val editingPadIndex: Int? = null,
     val showKitManager: Boolean = false,
@@ -202,15 +220,23 @@ fun defaultChannels(): List<ChannelState> = listOf(
     ChannelState(id = ChannelId.MIC, faderDb = 0f, hpfEnabled = true, compEnabled = true, sendLevel = 0.25f),
     ChannelState(id = ChannelId.PADS, faderDb = 0f, compEnabled = false),
     ChannelState(id = ChannelId.BGM, faderDb = -6f, compEnabled = false),
+    ChannelState(id = ChannelId.APP, faderDb = -12f, compEnabled = false),
     ChannelState(id = ChannelId.FX_BUS, faderDb = -3f, reverbEnabled = true, reverbWet = 0.45f, compEnabled = false),
     ChannelState(id = ChannelId.MASTER, faderDb = 0f, compEnabled = false)
 )
 
 fun defaultControlKeys(): List<ControlKeyConfig> = listOf(
-    ControlKeyConfig("mic_reverb", "Mic Reverb", PadColorPreset.AMBER.id),
+    ControlKeyConfig("mic_reverb", "Mic Rev", PadColorPreset.AMBER.id),
     ControlKeyConfig("mic_gate", "Mic Gate", PadColorPreset.TEAL.id),
-    ControlKeyConfig("duck_bgm", "Duck BGM -12dB", PadColorPreset.ROYAL.id),
+    ControlKeyConfig("duck_bgm", "Duck -12", PadColorPreset.ROYAL.id),
     ControlKeyConfig("mute_mic", "Mute Mic", PadColorPreset.CRIMSON.id)
+)
+
+fun defaultBookmarks(): List<WebBookmark> = listOf(
+    WebBookmark("YouTube", "https://m.youtube.com"),
+    WebBookmark("YT Music", "https://music.youtube.com"),
+    WebBookmark("Saweria", "https://saweria.co"),
+    WebBookmark("Sociabuzz", "https://sociabuzz.com")
 )
 
 fun defaultPads(): List<PadState> {
@@ -256,18 +282,13 @@ object MixerMath {
         return maxOf(MIN_DB, 20f * log10(abs))
     }
 
-    /**
-     * Maps normalized slider [0..1] to mixer fader dB [-60..+6] with comfortable unity resolution.
-     */
     fun faderPosToDb(pos: Float): Float {
         val p = pos.coerceIn(0f, 1f)
         if (p <= 0.001f) return MIN_DB
         return if (p <= 0.78f) {
-            // 0..0.78 -> -60..0 dB
             val norm = p / 0.78f
             MIN_DB * (1f - norm.pow(1.45f))
         } else {
-            // 0.78..1.0 -> 0..+6 dB
             ((p - 0.78f) / 0.22f) * MAX_FADER_DB
         }
     }

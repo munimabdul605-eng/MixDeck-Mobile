@@ -1,0 +1,218 @@
+package id.mixdeck.app
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import id.mixdeck.app.model.ChannelId
+import id.mixdeck.app.model.DockTab
+import id.mixdeck.app.model.FxTab
+import id.mixdeck.app.model.MixerUiState
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+class MixDeckUiLayoutTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun mountApp(initial: MixerUiState = MixerUiState()): Pair<() -> MixerUiState, () -> List<String>> {
+        var state by mutableStateOf(initial)
+        val events = mutableListOf<String>()
+
+        composeRule.setContent {
+            MixDeckAppContent(
+                state = state,
+                enableWebView = false,
+                onSelectTab = { tab -> state = state.copy(activeTab = tab) },
+                onToggleEngine = {
+                    val next = !state.telemetry.isRunning
+                    state = state.copy(telemetry = state.telemetry.copy(isRunning = next))
+                },
+                onStartEngine = {
+                    state = state.copy(telemetry = state.telemetry.copy(isRunning = true))
+                },
+                onStopAllPads = { events.add("stop_all") },
+                onUpdateChannel = { id, fn ->
+                    state = state.copy(
+                        channels = state.channels.map { if (it.id == id) fn(it) else it }
+                    )
+                },
+                onOpenChannelFx = { id, tab -> state = state.copy(editingChannelFx = id to tab) },
+                onCloseChannelFx = { state = state.copy(editingChannelFx = null) },
+                onStartDenoiseLearn = { id -> events.add("learn_${id.name}") },
+                onToggleMicMonitor = { state = state.copy(micMonitorEnabled = !state.micMonitorEnabled) },
+                onSetMicMonitor = { v -> state = state.copy(micMonitorEnabled = v) },
+                onToggleAppCapture = { state = state.copy(appCaptureRunning = !state.appCaptureRunning) },
+                onDismissCaptureError = { state = state.copy(appCaptureError = null) },
+                onResetClips = { events.add("reset_clips") },
+                onPickBgmFile = { events.add("pick_bgm") },
+                onToggleBgmPlay = { events.add("toggle_bgm") },
+                onToggleBgmLoop = { state = state.copy(bgm = state.bgm.copy(isLooping = !state.bgm.isLooping)) },
+                onSeekBgm = {},
+                onSelectPadBank = { b -> state = state.copy(selectedPadBank = b) },
+                onTogglePadEditMode = { state = state.copy(padEditMode = !state.padEditMode) },
+                onSetShowKitManager = { show -> state = state.copy(showKitManager = show) },
+                onPadDown = { idx -> events.add("pad_down_$idx") },
+                onPadUp = { idx -> events.add("pad_up_$idx") },
+                onOpenPadEditor = { idx -> state = state.copy(editingPadIndex = idx) },
+                onClosePadEditor = { state = state.copy(editingPadIndex = null) },
+                onPickPadFile = { idx -> events.add("pick_pad_$idx") },
+                onUpdatePadMeta = { idx, lbl, clr, vol, mode, choke ->
+                    state = state.copy(
+                        pads = state.pads.map { p ->
+                            if (p.index == idx) p.copy(
+                                label = lbl ?: p.label,
+                                colorId = clr ?: p.colorId,
+                                volume = vol ?: p.volume,
+                                mode = mode ?: p.mode,
+                                chokeGroup = choke ?: p.chokeGroup
+                            ) else p
+                        }
+                    )
+                },
+                onClearPad = { idx -> events.add("clear_pad_$idx") },
+                onDismissImportError = {},
+                onSaveKit = { name -> events.add("save_kit_$name") },
+                onLoadKit = {},
+                onDeleteKit = {},
+                onRestoreStarterKit = { events.add("restore_starter") },
+                onToggleEasyWebPlayer = { state = state.copy(easyShowWebPlayer = !state.easyShowWebPlayer) },
+                onTriggerControlKey = { keyId -> events.add("key_$keyId") },
+                onCycleControlKeyColor = { keyId -> events.add("color_$keyId") },
+                onNavigateWeb = { url -> state = state.copy(webUrl = url) },
+                onToggleWebDesktopMode = { state = state.copy(webDesktopMode = !state.webDesktopMode) },
+                onAddBookmark = { t, u -> events.add("bm_${t}_$u") },
+                onRemoveBookmark = {},
+                onRequestMicPermission = { events.add("req_mic") },
+                onRefreshDevices = { events.add("refresh_dev") },
+                onSelectInput = { id -> state = state.copy(selectedInputDeviceId = id) },
+                onSelectOutput = { id -> state = state.copy(selectedOutputDeviceId = id) },
+                onClearStatusNotice = { state = state.copy(statusNotice = null) }
+            )
+        }
+        return { state } to { events.toList() }
+    }
+
+    private fun assertShellAndAllScreens(screenW: Float, screenH: Float, minFaderH: Float, minPadH: Float) {
+        val (getState, getEvents) = mountApp()
+
+        // Top Bar & 6 Dock Tabs must fit inside viewport width
+        val topBounds = composeRule.onNodeWithTag("top_bar").getUnclippedBoundsInRoot()
+        assertTrue("top_bar overflow: ${topBounds.right}", topBounds.right.value <= screenW + 1f)
+        composeRule.onNodeWithTag("btn_engine_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_stop_all").assertIsDisplayed()
+
+        DockTab.entries.forEach { tab ->
+            val b = composeRule.onNodeWithTag("dock_${tab.name}").getUnclippedBoundsInRoot()
+            assertTrue("dock_${tab.name} overflow: ${b.right}", b.right.value <= screenW + 1f)
+            assertTrue("dock_${tab.name} width=${b.width}", b.width.value >= 44f)
+        }
+
+        // 1. Mixer Screen checks
+        val faderMic = composeRule.onNodeWithTag("fader_MIC").getUnclippedBoundsInRoot()
+        val faderMaster = composeRule.onNodeWithTag("fader_MASTER").getUnclippedBoundsInRoot()
+        assertTrue("fader_MIC too short: ${faderMic.height}", faderMic.height.value >= minFaderH)
+        assertTrue("fader_MASTER too short: ${faderMaster.height}", faderMaster.height.value >= minFaderH)
+        assertTrue("fader_MASTER clipped right: ${faderMaster.right}", faderMaster.right.value <= screenW + 1f)
+
+        // Click Channel header -> open ChannelFxSheet -> verify Input, EQ, Dyn (Denoise Learn), FX -> close
+        composeRule.onNodeWithTag("strip_header_MIC").performClick()
+        composeRule.onNodeWithTag("fx_tab_DYN").performClick()
+        composeRule.onNodeWithTag("btn_denoise_learn").assertIsDisplayed().performClick()
+        assertTrue(getEvents().contains("learn_MIC"))
+        composeRule.onNodeWithTag("fx_tab_EQ").performClick()
+        composeRule.onNodeWithTag("fx_tab_FX").performClick()
+        composeRule.onNodeWithText("Insert Reverb").assertIsDisplayed()
+        composeRule.onNodeWithTag("fx_tab_INPUT").performClick()
+        // Close sheet via content description
+        composeRule.runOnIdle {
+            assertTrue(getState().editingChannelFx?.first == ChannelId.MIC)
+        }
+        composeRule.onNodeWithText("Microphone DSP").assertIsDisplayed()
+        composeRule.onNodeWithContentDescriptionCompat("Close DSP sheet")
+
+        // 2. Sample Pads Screen checks (16 pads in viewport)
+        composeRule.onNodeWithTag("dock_PADS").performClick()
+        for (i in 0 until 16) {
+            val pb = composeRule.onNodeWithTag("pad_$i").getUnclippedBoundsInRoot()
+            assertTrue("pad_$i right=${pb.right} > $screenW", pb.right.value <= screenW + 1f)
+            assertTrue("pad_$i bottom=${pb.bottom} > $screenH", pb.bottom.value <= screenH + 1f)
+            assertTrue("pad_$i height=${pb.height} < $minPadH", pb.height.value >= minPadH)
+            assertTrue("pad_$i width=${pb.width} < 55", pb.width.value >= 55f)
+        }
+
+        // Open Pad Editor on pad 0
+        composeRule.onNodeWithTag("btn_pad_edit").performClick()
+        composeRule.onNodeWithTag("pad_0").performClick()
+        composeRule.onNodeWithText("Pad 1 Settings").assertIsDisplayed()
+        composeRule.onNodeWithContentDescriptionCompat("Close pad editor")
+
+        // 3. Easy Mode checks (Control Keys + Faders + Quick Pads + Web switch)
+        composeRule.onNodeWithTag("dock_EASY").performClick()
+        val easyMic = composeRule.onNodeWithTag("easy_fader_MIC").getUnclippedBoundsInRoot()
+        assertTrue("easy_fader_MIC height=${easyMic.height} < $minFaderH", easyMic.height.value >= minFaderH - 5f)
+
+        listOf("mic_reverb", "mic_gate", "duck_bgm", "mute_mic").forEach { id ->
+            val kb = composeRule.onNodeWithTag("control_key_$id").getUnclippedBoundsInRoot()
+            assertTrue("control_key_$id width=${kb.width} too small", kb.width.value >= 60f)
+            assertTrue("control_key_$id right=${kb.right} > $screenW", kb.right.value <= screenW + 1f)
+        }
+        composeRule.onNodeWithTag("control_key_duck_bgm").performClick()
+        assertTrue(getEvents().contains("key_duck_bgm"))
+
+        composeRule.onNodeWithTag("btn_easy_mode_switch").performClick()
+        composeRule.onNodeWithTag("easy_web_player").assertIsDisplayed()
+
+        // 4. Web Player Screen checks
+        composeRule.onNodeWithTag("dock_WEB").performClick()
+        composeRule.onNodeWithTag("web_url_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_web_capture").assertIsDisplayed().performClick()
+        assertTrue(getState().appCaptureRunning)
+        composeRule.onNodeWithTag("web_player_surface").assertIsDisplayed()
+
+        // 5. Meter Suite Screen checks
+        composeRule.onNodeWithTag("dock_METER").performClick()
+        composeRule.onNodeWithTag("meter_stopped_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Master Output Meter").assertIsDisplayed()
+        composeRule.onNodeWithText("Channel Bus Levels").assertIsDisplayed()
+
+        // 6. Audio Routing Screen checks
+        composeRule.onNodeWithTag("dock_AUDIO").performClick()
+        composeRule.onNodeWithText("Oboe Audio Engine").assertIsDisplayed()
+        composeRule.onNodeWithTag("card_app_capture").assertIsDisplayed()
+        composeRule.onNodeWithTag("usb_empty_notice").assertIsDisplayed()
+    }
+
+    private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onNodeWithContentDescriptionCompat(desc: String) {
+        onNode(androidx.compose.ui.test.hasContentDescription(desc)).performClick()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
+    fun portraitMobile_360x780_AllScreensAndControlsFit() {
+        assertShellAndAllScreens(screenW = 360f, screenH = 780f, minFaderH = 140f, minPadH = 60f)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h640dp-xhdpi")
+    fun compactMobile_320x640_AllScreensAndControlsFit() {
+        assertShellAndAllScreens(screenW = 320f, screenH = 640f, minFaderH = 100f, minPadH = 56f)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun landscapeMobile_800x360_FadersPadsAndEasyModeFitCleanly() {
+        assertShellAndAllScreens(screenW = 800f, screenH = 360f, minFaderH = 85f, minPadH = 44f)
+    }
+}

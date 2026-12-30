@@ -106,6 +106,18 @@ Java_id_mixdeck_app_audio_NativeAudioBridge_setChannelEq(
 }
 
 JNIEXPORT void JNICALL
+Java_id_mixdeck_app_audio_NativeAudioBridge_setChannelDenoise(
+    JNIEnv*, jobject, jint ch, jboolean enabled, jfloat amount, jfloat rangeDb) {
+    engine().setChannelDenoise(ch, enabled == JNI_TRUE, amount, rangeDb);
+}
+
+JNIEXPORT void JNICALL
+Java_id_mixdeck_app_audio_NativeAudioBridge_startChannelDenoiseLearn(
+    JNIEnv*, jobject, jint ch) {
+    engine().startChannelDenoiseLearn(ch);
+}
+
+JNIEXPORT void JNICALL
 Java_id_mixdeck_app_audio_NativeAudioBridge_setChannelGate(
     JNIEnv*, jobject, jint ch, jboolean gateOn, jfloat thresholdDb) {
     engine().setChannelGate(ch, gateOn == JNI_TRUE, thresholdDb);
@@ -173,6 +185,11 @@ Java_id_mixdeck_app_audio_NativeAudioBridge_stopAllPads(JNIEnv*, jobject) {
 }
 
 JNIEXPORT void JNICALL
+Java_id_mixdeck_app_audio_NativeAudioBridge_restoreStarterKit(JNIEnv*, jobject) {
+    engine().restoreStarterKit();
+}
+
+JNIEXPORT void JNICALL
 Java_id_mixdeck_app_audio_NativeAudioBridge_loadBgmPcm(
     JNIEnv* env, jobject, jfloatArray pcmArray) {
     if (!pcmArray) return;
@@ -205,6 +222,24 @@ JNIEXPORT void JNICALL
 Java_id_mixdeck_app_audio_NativeAudioBridge_seekBgm(
     JNIEnv*, jobject, jfloat norm) {
     engine().seekBgm(norm);
+}
+
+JNIEXPORT void JNICALL
+Java_id_mixdeck_app_audio_NativeAudioBridge_pushAppCapturePcm(
+    JNIEnv* env, jobject, jfloatArray pcmArray, jint floatCount) {
+    if (!pcmArray || floatCount <= 0) return;
+    jsize len = env->GetArrayLength(pcmArray);
+    jint count = std::min(len, floatCount);
+    jfloat* ptr = env->GetFloatArrayElements(pcmArray, nullptr);
+    if (ptr) {
+        engine().pushAppCapturePcm(ptr, static_cast<size_t>(count));
+        env->ReleaseFloatArrayElements(pcmArray, ptr, JNI_ABORT);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_id_mixdeck_app_audio_NativeAudioBridge_clearAppCapture(JNIEnv*, jobject) {
+    engine().clearAppCapture();
 }
 
 JNIEXPORT void JNICALL

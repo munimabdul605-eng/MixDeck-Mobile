@@ -18,6 +18,7 @@ void AudioEngine::prepareDsp(int sampleRate) {
     float sr = static_cast<float>(std::max(8000, sampleRate));
     for (auto& ch : channels_) {
         ch.eq.prepare(sr);
+        ch.denoiser.prepare(sr);
         ch.gate.prepare(sr);
         ch.comp.prepare(sr);
         ch.reverb.prepare(sr);
@@ -180,21 +181,23 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
         chBufs_[kChMic][i * 2 + 1] = s;
     }
 
-    // 2. Render Sample Pads (Channel 1) & BGM Player (Channel 2)
+    // 2. Render Sample Pads (CH 1), BGM Player (CH 2), and App Capture Ring (CH 3)
     sampleEngine_.render(chBufs_[kChPads].data(), numFrames);
     bgmPlayer_.render(chBufs_[kChBgm].data(), numFrames);
+    appCaptureRing_.pop(chBufs_[kChApp].data(), static_cast<size_t>(numFrames) * 2);
 
-    // 3. Clear FX Bus (Channel 3) and Master (Channel 4)
+    // 3. Clear FX Bus (CH 4) and Master (CH 5)
     std::fill(chBufs_[kChFxBus].begin(), chBufs_[kChFxBus].begin() + numFrames * 2, 0.0f);
     std::fill(masterBuf_.begin(), masterBuf_.begin() + numFrames * 2, 0.0f);
 
     bool anySolo = channels_[kChMic].solo.load()
                 || channels_[kChPads].solo.load()
                 || channels_[kChBgm].solo.load()
+                || channels_[kChApp].solo.load()
                 || channels_[kChFxBus].solo.load();
 
-    // 4. Process Channels 0..2 (Input Gain -> Phase -> EQ -> Gate -> Comp -> Insert Rev/Dly -> Sends -> Fader/Pan)
-    for (int c = 0; c <= kChBgm; ++c) {
+    // 4. Process Channels 0..3 (Input Gain -> Phase -> EQ -> Denoise -> Gate -> Comp -> Insert Rev/Dly -> Sends -> Fader/Pan)
+    for (int c = 0; c <= kChApp; ++c) {
         auto& ch = channels_[c];
         float* buf = chBufs_[c].data();
 
@@ -206,13 +209,15 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
         }
 
         ch.eq.processStereo(buf, numFrames);
+        ch.denoiser.processStereo(buf, numFrames);
         ch.gate.processStereo(buf, numFrames);
         ch.comp.processStereo(buf, numFrames);
         ch.reverb.processStereo(buf, numFrames);
         ch.delay.processStereo(buf, numFrames);
 
-        // Pre-fader send to FX Bus
-        float sendAmt = ch.sendMute.load() ? 0.0f : ch.sendLevel.load();
+        // Pre-fader send to FX Bus (suppress mic send when direct monitor is off to prevent feedback howl)
+        bool suppressMicOutput = (c == kChMic && !micMonitorEnabled_.load());
+        float sendAmt = (ch.sendMute.load() || suppressMicOutput) ? 0.0f : ch.sendLevel.load();
         if (sendAmt > 0.001f && ch.sendPreFader.load()) {
             for (int32_t i = 0; i < numFrames * 2; ++i) {
                 chBufs_[kChFxBus][i] += buf[i] * sendAmt;
@@ -231,7 +236,6 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
             buf[i * 2 + 1] = sanitizeSample(buf[i * 2 + 1] * panR);
         }
 
-        // Post-fader send to FX Bus
         if (sendAmt > 0.001f && !ch.sendPreFader.load()) {
             for (int32_t i = 0; i < numFrames * 2; ++i) {
                 chBufs_[kChFxBus][i] += buf[i] * sendAmt;
@@ -240,15 +244,14 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
 
         ch.meter.processStereo(buf, numFrames);
 
-        // Sum into Master (respect Mic Direct Monitor toggle on CH 0 so user avoids speaker howl)
-        if (c != kChMic || micMonitorEnabled_.load()) {
+        if (!suppressMicOutput) {
             for (int32_t i = 0; i < numFrames * 2; ++i) {
                 masterBuf_[i] += buf[i];
             }
         }
     }
 
-    // 5. Process FX Bus (Channel 3)
+    // 5. Process FX Bus (Channel 4)
     {
         auto& fx = channels_[kChFxBus];
         float* buf = chBufs_[kChFxBus].data();
@@ -257,6 +260,7 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
             buf[i] = sanitizeSample(buf[i] * gainLin);
         }
         fx.eq.processStereo(buf, numFrames);
+        fx.denoiser.processStereo(buf, numFrames);
         fx.gate.processStereo(buf, numFrames);
         fx.comp.processStereo(buf, numFrames);
         fx.reverb.processStereo(buf, numFrames);
@@ -278,15 +282,18 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
         fx.meter.processStereo(buf, numFrames);
     }
 
-    // 6. Process Master (Channel 4)
+    // 6. Process Master (Channel 5)
     {
         auto& m = channels_[kChMaster];
         float* buf = masterBuf_.data();
         float gainLin = dbToLinear(m.gainDb.load());
         float faderLin = m.mute.load() ? 0.0f : dbToLinear(m.faderDb.load());
-        float totalGain = gainLin * faderLin;
+        float phase = m.phaseInvert.load() ? -1.0f : 1.0f;
+        float totalGain = gainLin * faderLin * phase;
 
         m.eq.processStereo(buf, numFrames);
+        m.denoiser.processStereo(buf, numFrames);
+        m.gate.processStereo(buf, numFrames);
         m.comp.processStereo(buf, numFrames);
         m.reverb.processStereo(buf, numFrames);
         m.delay.processStereo(buf, numFrames);
@@ -332,6 +339,12 @@ void AudioEngine::setChannelFilter(int ch, bool hpfOn, float hpfHz, bool lpfOn, 
 void AudioEngine::setChannelEq(int ch, bool eqOn, float lowDb, float midDb, float highDb) {
     if (ch >= 0 && ch < kNumChannels) channels_[ch].eq.setEq(eqOn, lowDb, midDb, highDb);
 }
+void AudioEngine::setChannelDenoise(int ch, bool enabled, float amount, float rangeDb) {
+    if (ch >= 0 && ch < kNumChannels) channels_[ch].denoiser.setParams(enabled, amount, rangeDb);
+}
+void AudioEngine::startChannelDenoiseLearn(int ch) {
+    if (ch >= 0 && ch < kNumChannels) channels_[ch].denoiser.startLearn();
+}
 void AudioEngine::setChannelGate(int ch, bool gateOn, float thresholdDb) {
     if (ch >= 0 && ch < kNumChannels) channels_[ch].gate.setParams(gateOn, thresholdDb);
 }
@@ -366,6 +379,9 @@ void AudioEngine::releasePad(int idx) {
 void AudioEngine::stopAllPads() {
     sampleEngine_.stopAll();
 }
+void AudioEngine::restoreStarterKit() {
+    sampleEngine_.restoreStarterKit();
+}
 
 void AudioEngine::loadBgmPcm(const float* pcm, size_t count) {
     bgmPlayer_.setPcm(pcm, count, sampleRate_.load());
@@ -383,9 +399,16 @@ void AudioEngine::seekBgm(float norm) {
     bgmPlayer_.seekNormalized(norm);
 }
 
+void AudioEngine::pushAppCapturePcm(const float* pcm, size_t count) {
+    appCaptureRing_.push(pcm, count);
+}
+void AudioEngine::clearAppCapture() {
+    appCaptureRing_.clear();
+}
+
 void AudioEngine::fillTelemetry(float* out, int length) {
-    // Expected layout: 5 channels * 8 floats = 40 floats, plus 7 global floats = 47 floats
-    if (!out || length < 47) return;
+    // Expected layout: 6 channels * 8 floats = 48 floats, plus 9 global floats = 57 floats
+    if (!out || length < 57) return;
     for (int c = 0; c < kNumChannels; ++c) {
         int base = c * 8;
         const auto& m = channels_[c].meter;
@@ -400,13 +423,15 @@ void AudioEngine::fillTelemetry(float* out, int length) {
     }
     int sr = std::max(8000, sampleRate_.load());
     int burst = framesPerBurst_.load();
-    out[40] = running_.load() ? 1.0f : 0.0f;
-    out[41] = static_cast<float>(sr);
-    out[42] = static_cast<float>(burst);
-    out[43] = (static_cast<float>(burst) / static_cast<float>(sr)) * 1000.0f;
-    out[44] = static_cast<float>(xrunCount_.load());
-    out[45] = bgmPlayer_.getPositionSec();
-    out[46] = bgmPlayer_.getDurationSec();
+    out[48] = running_.load() ? 1.0f : 0.0f;
+    out[49] = static_cast<float>(sr);
+    out[50] = static_cast<float>(burst);
+    out[51] = (static_cast<float>(burst) / static_cast<float>(sr)) * 1000.0f;
+    out[52] = static_cast<float>(xrunCount_.load());
+    out[53] = bgmPlayer_.getPositionSec();
+    out[54] = bgmPlayer_.getDurationSec();
+    out[55] = channels_[kChMic].denoiser.getLearnProgress();
+    out[56] = appCaptureRing_.isActive() ? 1.0f : 0.0f;
 }
 
 } // namespace mixdeck

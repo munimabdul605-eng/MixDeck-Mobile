@@ -1,0 +1,144 @@
+package id.mixdeck.app
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import id.mixdeck.app.audio.AudioEngineGateway
+import id.mixdeck.app.model.ChannelId
+import id.mixdeck.app.model.PadPlayMode
+import id.mixdeck.app.viewmodel.MixerViewModel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+private class FakeAudioEngineGateway : AudioEngineGateway {
+    var running = false
+    var micMonitor = false
+    var restoreStarterCalled = false
+    var denoiseLearnChannel: Int? = null
+    var lastDenoiseEnabled: Boolean? = null
+    var lastFaderDb = mutableMapOf<Int, Float>()
+    var lastTriggeredPad: Int? = null
+    var lastSeekNorm: Float? = null
+
+    override fun startEngine(): Boolean { running = true; return true }
+    override fun stopEngine() { running = false }
+    override fun isRunning(): Boolean = running
+    override fun setMicPermissionGranted(granted: Boolean) {}
+    override fun setMicMonitorEnabled(enabled: Boolean) { micMonitor = enabled }
+    override fun setInputDevice(deviceId: Int) {}
+    override fun setOutputDevice(deviceId: Int) {}
+    override fun setChannelGain(ch: Int, db: Float) {}
+    override fun setChannelFader(ch: Int, db: Float) { lastFaderDb[ch] = db }
+    override fun setChannelPan(ch: Int, pan: Float) {}
+    override fun setChannelMute(ch: Int, mute: Boolean) {}
+    override fun setChannelSolo(ch: Int, solo: Boolean) {}
+    override fun setChannelPhase(ch: Int, invert: Boolean) {}
+    override fun setChannelSend(ch: Int, level: Float, preFader: Boolean, sendMute: Boolean) {}
+    override fun setChannelFilter(ch: Int, hpfOn: Boolean, hpfHz: Float, lpfOn: Boolean, lpfHz: Float) {}
+    override fun setChannelEq(ch: Int, eqOn: Boolean, lowDb: Float, midDb: Float, highDb: Float) {}
+    override fun setChannelDenoise(ch: Int, enabled: Boolean, amount: Float, rangeDb: Float) {
+        if (ch == ChannelId.MIC.index) lastDenoiseEnabled = enabled
+    }
+    override fun startChannelDenoiseLearn(ch: Int) { denoiseLearnChannel = ch }
+    override fun setChannelGate(ch: Int, gateOn: Boolean, thresholdDb: Float) {}
+    override fun setChannelCompressor(ch: Int, compOn: Boolean, thresholdDb: Float, ratio: Float, makeupDb: Float) {}
+    override fun setChannelReverb(ch: Int, revOn: Boolean, room: Float, damp: Float, wet: Float) {}
+    override fun setChannelDelay(ch: Int, dlyOn: Boolean, timeMs: Float, feedback: Float, pingPong: Boolean, wet: Float) {}
+    override fun resetClips() {}
+    override fun loadPadPcm(idx: Int, pcmArray: FloatArray) {}
+    override fun clearPad(idx: Int) {}
+    override fun setPadParams(idx: Int, volume: Float, mode: Int, chokeGroup: Int) {}
+    override fun triggerPad(idx: Int) { lastTriggeredPad = idx }
+    override fun releasePad(idx: Int) {}
+    override fun stopAllPads() {}
+    override fun restoreStarterKit() { restoreStarterCalled = true }
+    override fun loadBgmPcm(pcmArray: FloatArray) {}
+    override fun clearBgm() {}
+    override fun setBgmPlaying(playing: Boolean) {}
+    override fun setBgmLoop(loop: Boolean) {}
+    override fun seekBgm(norm: Float) { lastSeekNorm = norm }
+    override fun pushAppCapturePcm(pcmArray: FloatArray, floatCount: Int) {}
+    override fun clearAppCapture() {}
+    override fun getTelemetry(outArray: FloatArray) {}
+    override fun getActivePadsMask(): Long = 0L
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class MixerViewModelTest {
+
+    private lateinit var app: Application
+    private lateinit var fakeEngine: FakeAudioEngineGateway
+    private lateinit var vm: MixerViewModel
+
+    @Before
+    fun setup() {
+        app = ApplicationProvider.getApplicationContext()
+        fakeEngine = FakeAudioEngineGateway()
+        vm = MixerViewModel(app, fakeEngine, autoInit = false)
+    }
+
+    @Test
+    fun defaultsHaveFeedbackSafeMonitorAndAppCaptureAtMinus12Db() {
+        val st = vm.uiState.value
+        assertFalse(st.micMonitorEnabled)
+        assertEquals(6, st.channels.size)
+        assertEquals(-12f, st.channels[ChannelId.APP.index].faderDb, 0.01f)
+    }
+
+    @Test
+    fun denoiseAndLearnPushToEngine() {
+        vm.updateChannel(ChannelId.MIC) { it.copy(denoiseEnabled = true, denoiseAmount = 0.8f) }
+        assertEquals(true, fakeEngine.lastDenoiseEnabled)
+
+        vm.startDenoiseLearn(ChannelId.MIC)
+        assertTrue(fakeEngine.running)
+        assertEquals(ChannelId.MIC.index, fakeEngine.denoiseLearnChannel)
+    }
+
+    @Test
+    fun duckBgmTogglesAndClearsOnManualDrag() {
+        val initialBgmDb = vm.uiState.value.channels[ChannelId.BGM.index].faderDb
+        vm.triggerControlKey("duck_bgm")
+        assertTrue(vm.uiState.value.bgm.ducked)
+        assertEquals(initialBgmDb - 12f, vm.uiState.value.channels[ChannelId.BGM.index].faderDb, 0.01f)
+
+        vm.triggerControlKey("duck_bgm")
+        assertFalse(vm.uiState.value.bgm.ducked)
+        assertEquals(initialBgmDb, vm.uiState.value.channels[ChannelId.BGM.index].faderDb, 0.01f)
+
+        vm.triggerControlKey("duck_bgm")
+        assertTrue(vm.uiState.value.bgm.ducked)
+        vm.updateChannel(ChannelId.BGM) { it.copy(faderDb = -2f) }
+        assertFalse(vm.uiState.value.bgm.ducked)
+        assertEquals(-2f, fakeEngine.lastFaderDb[ChannelId.BGM.index]!!, 0.01f)
+    }
+
+    @Test
+    fun restoreStarterKitResetsNativeEngineAndMetadata() {
+        vm.updatePadMeta(0, label = "Edited", mode = PadPlayMode.LOOP)
+        vm.restoreFactoryStarterKit()
+        assertTrue(fakeEngine.restoreStarterCalled)
+        assertEquals("Air Horn", vm.uiState.value.pads[0].label)
+        assertEquals(PadPlayMode.ONE_SHOT, vm.uiState.value.pads[0].mode)
+    }
+
+    @Test
+    fun navigateWebAndBookmarksUpdateState() {
+        vm.navigateWeb("yt music")
+        assertTrue(vm.uiState.value.webUrl.contains("youtube.com/results"))
+
+        vm.navigateWeb("music.youtube.com")
+        assertEquals("https://music.youtube.com", vm.uiState.value.webUrl)
+
+        vm.addBookmark("My Stream", "https://stream.example.com")
+        assertTrue(vm.uiState.value.bookmarks.any { it.url == "https://stream.example.com" })
+        vm.removeBookmark("https://stream.example.com")
+        assertFalse(vm.uiState.value.bookmarks.any { it.url == "https://stream.example.com" })
+    }
+}

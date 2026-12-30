@@ -54,8 +54,10 @@ public:
     void setLoop(bool loop) { loop_.store(loop); }
 
     void seekNormalized(float norm) {
-        pendingSeekNorm_.store(clampFloat(norm, 0.0f, 1.0f));
+        float clamped = clampFloat(norm, 0.0f, 1.0f);
+        pendingSeekNorm_.store(clamped);
         seekRequested_.store(true);
+        positionSec_.store(clamped * durationSec_.load());
     }
 
     bool isPlaying() const { return playing_.load(); }

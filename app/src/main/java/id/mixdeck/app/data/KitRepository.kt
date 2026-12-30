@@ -7,6 +7,8 @@ import id.mixdeck.app.model.PadColorPreset
 import id.mixdeck.app.model.PadPlayMode
 import id.mixdeck.app.model.PadState
 import id.mixdeck.app.model.SavedKitSummary
+import id.mixdeck.app.model.WebBookmark
+import id.mixdeck.app.model.defaultBookmarks
 import id.mixdeck.app.model.defaultChannels
 import id.mixdeck.app.model.defaultControlKeys
 import id.mixdeck.app.model.defaultPads
@@ -18,7 +20,8 @@ data class KitSnapshot(
     val kitName: String,
     val channels: List<ChannelState>,
     val pads: List<PadState>,
-    val controlKeys: List<ControlKeyConfig>
+    val controlKeys: List<ControlKeyConfig>,
+    val bookmarks: List<WebBookmark> = defaultBookmarks()
 )
 
 class KitRepository(private val rootDir: File) {
@@ -102,6 +105,7 @@ class KitRepository(private val rootDir: File) {
             s.channels.forEach { ch ->
                 chArr.put(JSONObject().apply {
                     put("id", ch.id.index)
+                    put("channelName", ch.id.name)
                     put("gainDb", ch.gainDb.toDouble())
                     put("faderDb", ch.faderDb.toDouble())
                     put("pan", ch.pan.toDouble())
@@ -119,6 +123,9 @@ class KitRepository(private val rootDir: File) {
                     put("eqLowDb", ch.eqLowDb.toDouble())
                     put("eqMidDb", ch.eqMidDb.toDouble())
                     put("eqHighDb", ch.eqHighDb.toDouble())
+                    put("denoiseEnabled", ch.denoiseEnabled)
+                    put("denoiseAmount", ch.denoiseAmount.toDouble())
+                    put("denoiseRangeDb", ch.denoiseRangeDb.toDouble())
                     put("gateEnabled", ch.gateEnabled)
                     put("gateThresholdDb", ch.gateThresholdDb.toDouble())
                     put("compEnabled", ch.compEnabled)
@@ -164,15 +171,37 @@ class KitRepository(private val rootDir: File) {
                 })
             }
             root.put("controlKeys", keyArr)
+
+            val bmArr = JSONArray()
+            s.bookmarks.forEach { b ->
+                bmArr.put(JSONObject().apply {
+                    put("title", b.title)
+                    put("url", b.url)
+                })
+            }
+            root.put("bookmarks", bmArr)
             return root
         }
 
         fun decodeSnapshot(root: JSONObject): KitSnapshot {
             val defaultsCh = defaultChannels().associateBy { it.id.index }.toMutableMap()
             val chArr = root.optJSONArray("channels") ?: JSONArray()
+            val isLegacy5Ch = chArr.length() == 5 && !chArr.optJSONObject(0).has("channelName")
             for (i in 0 until chArr.length()) {
                 val o = chArr.optJSONObject(i) ?: continue
-                val id = ChannelId.fromIndex(o.optInt("id", i))
+                val id = if (o.has("channelName")) {
+                    ChannelId.entries.firstOrNull { it.name == o.optString("channelName") } ?: ChannelId.MASTER
+                } else if (isLegacy5Ch) {
+                    when (o.optInt("id", i)) {
+                        0 -> ChannelId.MIC
+                        1 -> ChannelId.PADS
+                        2 -> ChannelId.BGM
+                        3 -> ChannelId.FX_BUS
+                        else -> ChannelId.MASTER
+                    }
+                } else {
+                    ChannelId.fromIndex(o.optInt("id", i))
+                }
                 val base = defaultsCh[id.index] ?: ChannelState(id)
                 defaultsCh[id.index] = base.copy(
                     gainDb = o.optDouble("gainDb", base.gainDb.toDouble()).toFloat(),
@@ -192,6 +221,9 @@ class KitRepository(private val rootDir: File) {
                     eqLowDb = o.optDouble("eqLowDb", base.eqLowDb.toDouble()).toFloat(),
                     eqMidDb = o.optDouble("eqMidDb", base.eqMidDb.toDouble()).toFloat(),
                     eqHighDb = o.optDouble("eqHighDb", base.eqHighDb.toDouble()).toFloat(),
+                    denoiseEnabled = o.optBoolean("denoiseEnabled", base.denoiseEnabled),
+                    denoiseAmount = o.optDouble("denoiseAmount", base.denoiseAmount.toDouble()).toFloat(),
+                    denoiseRangeDb = o.optDouble("denoiseRangeDb", base.denoiseRangeDb.toDouble()).toFloat(),
                     gateEnabled = o.optBoolean("gateEnabled", base.gateEnabled),
                     gateThresholdDb = o.optDouble("gateThresholdDb", base.gateThresholdDb.toDouble()).toFloat(),
                     compEnabled = o.optBoolean("compEnabled", base.compEnabled),
@@ -245,11 +277,26 @@ class KitRepository(private val rootDir: File) {
                 }
             }
 
+            val bmArr = root.optJSONArray("bookmarks")
+            val bookmarks = if (bmArr != null && bmArr.length() > 0) {
+                buildList {
+                    for (i in 0 until bmArr.length()) {
+                        val o = bmArr.optJSONObject(i) ?: continue
+                        val t = o.optString("title", "").trim()
+                        val u = o.optString("url", "").trim()
+                        if (t.isNotEmpty() && u.isNotEmpty()) add(WebBookmark(t, u))
+                    }
+                }.ifEmpty { defaultBookmarks() }
+            } else {
+                defaultBookmarks()
+            }
+
             return KitSnapshot(
                 kitName = root.optString("kitName", "Custom Kit"),
                 channels = ChannelId.entries.map { defaultsCh[it.index]!! },
                 pads = pads,
-                controlKeys = keys
+                controlKeys = keys,
+                bookmarks = bookmarks
             )
         }
     }

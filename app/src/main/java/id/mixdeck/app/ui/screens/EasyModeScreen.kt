@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,9 +63,14 @@ import id.mixdeck.app.ui.theme.TabularReadoutStyle
 @Composable
 fun EasyModeScreen(
     state: MixerUiState,
+    webViewHolder: WebViewHolder,
+    enableWebView: Boolean,
     onUpdateChannel: (ChannelId, (ChannelState) -> ChannelState) -> Unit,
     onOpenChannelFx: (ChannelId, FxTab) -> Unit,
     onToggleMicMonitor: () -> Unit,
+    onToggleAppCapture: () -> Unit,
+    onToggleEasyWebPlayer: () -> Unit,
+    onNavigateWeb: (String) -> Unit,
     onTriggerControlKey: (String) -> Unit,
     onCycleControlKeyColor: (String) -> Unit,
     onPickBgmFile: () -> Unit,
@@ -75,82 +81,114 @@ fun EasyModeScreen(
 ) {
     val cfg = LocalConfiguration.current
     val isLandscapeWide = cfg.screenWidthDp >= 600
+    val isShortLandscape = cfg.screenHeightDp < 500
+    val isCompactHeight = cfg.screenHeightDp < 680
 
     val micCh = state.channels[ChannelId.MIC.index]
     val padsCh = state.channels[ChannelId.PADS.index]
+    val appCh = state.channels[ChannelId.APP.index]
     val masterCh = state.channels[ChannelId.MASTER.index]
 
     val micMeter = state.telemetry.channels.getOrElse(ChannelId.MIC.index) { ChannelMeterData() }
     val padsMeter = state.telemetry.channels.getOrElse(ChannelId.PADS.index) { ChannelMeterData() }
+    val appMeter = state.telemetry.channels.getOrElse(ChannelId.APP.index) { ChannelMeterData() }
     val masterMeter = state.telemetry.channels.getOrElse(ChannelId.MASTER.index) { ChannelMeterData() }
 
     if (isLandscapeWide) {
-        // GP Mix Easy Mode landscape 3-column layout: Channels Left | Center Deck & Keys | Master + Quick Pads Right
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MixDeckColors.ConsoleGround)
-                .padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             EasyCompactChannel(
                 title = "MIC",
                 ch = micCh,
                 meter = micMeter,
                 accent = MixDeckColors.SoloCyan,
-                extraToggleLabel = if (state.micMonitorEnabled) "MON ON" else "MON OFF",
+                compact = isShortLandscape,
+                extraToggleLabel = if (state.micMonitorEnabled) "MON" else "NO MON",
                 extraToggleActive = state.micMonitorEnabled,
                 onExtraToggle = onToggleMicMonitor,
                 onFader = { db -> onUpdateChannel(ChannelId.MIC) { it.copy(faderDb = db) } },
                 onMute = { onUpdateChannel(ChannelId.MIC) { it.copy(mute = !it.mute) } },
-                onOpenFx = { onOpenChannelFx(ChannelId.MIC, FxTab.EQ) },
+                onOpenFx = { onOpenChannelFx(ChannelId.MIC, FxTab.DYN) },
                 onResetClip = onResetClips,
                 modifier = Modifier
-                    .width(116.dp)
+                    .width(104.dp)
                     .fillMaxHeight()
             )
 
             EasyCompactChannel(
-                title = "PADS",
-                ch = padsCh,
-                meter = padsMeter,
+                title = if (state.easyShowWebPlayer) "APP" else "PADS",
+                ch = if (state.easyShowWebPlayer) appCh else padsCh,
+                meter = if (state.easyShowWebPlayer) appMeter else padsMeter,
                 accent = MixDeckColors.SoloCyan,
-                extraToggleLabel = null,
-                extraToggleActive = false,
-                onExtraToggle = {},
-                onFader = { db -> onUpdateChannel(ChannelId.PADS) { it.copy(faderDb = db) } },
-                onMute = { onUpdateChannel(ChannelId.PADS) { it.copy(mute = !it.mute) } },
-                onOpenFx = { onOpenChannelFx(ChannelId.PADS, FxTab.INPUT) },
+                compact = isShortLandscape,
+                extraToggleLabel = if (state.easyShowWebPlayer) {
+                    if (state.appCaptureRunning) "CAP ON" else "CAP"
+                } else null,
+                extraToggleActive = state.appCaptureRunning,
+                onExtraToggle = onToggleAppCapture,
+                onFader = { db ->
+                    val id = if (state.easyShowWebPlayer) ChannelId.APP else ChannelId.PADS
+                    onUpdateChannel(id) { it.copy(faderDb = db) }
+                },
+                onMute = {
+                    val id = if (state.easyShowWebPlayer) ChannelId.APP else ChannelId.PADS
+                    onUpdateChannel(id) { it.copy(mute = !it.mute) }
+                },
+                onOpenFx = {
+                    val id = if (state.easyShowWebPlayer) ChannelId.APP else ChannelId.PADS
+                    onOpenChannelFx(id, FxTab.INPUT)
+                },
                 onResetClip = onResetClips,
                 modifier = Modifier
-                    .width(110.dp)
+                    .width(98.dp)
                     .fillMaxHeight()
             )
 
-            // Center Stage: Master Meter + BGM Deck + Control Keys + 2x4 Quick Sample Pads
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 EasyCenterDeck(
                     state = state,
                     masterMeter = masterMeter,
+                    landscape = true,
+                    onToggleEasyWebPlayer = onToggleEasyWebPlayer,
+                    onToggleAppCapture = onToggleAppCapture,
                     onPickBgmFile = onPickBgmFile,
                     onToggleBgmPlay = onToggleBgmPlay,
                     onTriggerControlKey = onTriggerControlKey,
                     onCycleControlKeyColor = onCycleControlKeyColor,
                     modifier = Modifier.fillMaxWidth()
                 )
-                EasyQuickPadsGrid(
-                    state = state,
-                    onPadDown = onPadDown,
-                    onPadUp = onPadUp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                )
+                if (state.easyShowWebPlayer) {
+                    EmbeddedWebPlayer(
+                        url = state.webUrl,
+                        desktopMode = state.webDesktopMode,
+                        webViewHolder = webViewHolder,
+                        enableWebView = enableWebView,
+                        onUrlChanged = onNavigateWeb,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .testTag("easy_web_player")
+                    )
+                } else {
+                    EasyQuickPadsGrid(
+                        state = state,
+                        onPadDown = onPadDown,
+                        onPadUp = onPadUp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
             }
 
             EasyCompactChannel(
@@ -158,6 +196,7 @@ fun EasyModeScreen(
                 ch = masterCh,
                 meter = masterMeter,
                 accent = MixDeckColors.AccentAmber,
+                compact = isShortLandscape,
                 extraToggleLabel = null,
                 extraToggleActive = false,
                 onExtraToggle = {},
@@ -166,23 +205,28 @@ fun EasyModeScreen(
                 onOpenFx = { onOpenChannelFx(ChannelId.MASTER, FxTab.DYN) },
                 onResetClip = onResetClips,
                 modifier = Modifier
-                    .width(116.dp)
+                    .width(104.dp)
                     .fillMaxHeight()
             )
         }
     } else {
-        // Portrait reflow: stacked controls so nothing overlaps or clips
+        val channelRowHeight = if (isCompactHeight) 250.dp else 285.dp
+        val centerAreaHeight = if (state.easyShowWebPlayer) 210.dp else if (isCompactHeight) 140.dp else 160.dp
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MixDeckColors.ConsoleGround)
                 .verticalScroll(rememberScrollState())
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             EasyCenterDeck(
                 state = state,
                 masterMeter = masterMeter,
+                landscape = false,
+                onToggleEasyWebPlayer = onToggleEasyWebPlayer,
+                onToggleAppCapture = onToggleAppCapture,
                 onPickBgmFile = onPickBgmFile,
                 onToggleBgmPlay = onToggleBgmPlay,
                 onTriggerControlKey = onTriggerControlKey,
@@ -193,36 +237,49 @@ fun EasyModeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(270.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .height(channelRowHeight),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 EasyCompactChannel(
                     title = "MIC",
                     ch = micCh,
                     meter = micMeter,
                     accent = MixDeckColors.SoloCyan,
+                    compact = false,
                     extraToggleLabel = if (state.micMonitorEnabled) "MON" else "NO MON",
                     extraToggleActive = state.micMonitorEnabled,
                     onExtraToggle = onToggleMicMonitor,
                     onFader = { db -> onUpdateChannel(ChannelId.MIC) { it.copy(faderDb = db) } },
                     onMute = { onUpdateChannel(ChannelId.MIC) { it.copy(mute = !it.mute) } },
-                    onOpenFx = { onOpenChannelFx(ChannelId.MIC, FxTab.EQ) },
+                    onOpenFx = { onOpenChannelFx(ChannelId.MIC, FxTab.DYN) },
                     onResetClip = onResetClips,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                 )
                 EasyCompactChannel(
-                    title = "PADS",
-                    ch = padsCh,
-                    meter = padsMeter,
+                    title = if (state.easyShowWebPlayer) "APP" else "PADS",
+                    ch = if (state.easyShowWebPlayer) appCh else padsCh,
+                    meter = if (state.easyShowWebPlayer) appMeter else padsMeter,
                     accent = MixDeckColors.SoloCyan,
-                    extraToggleLabel = null,
-                    extraToggleActive = false,
-                    onExtraToggle = {},
-                    onFader = { db -> onUpdateChannel(ChannelId.PADS) { it.copy(faderDb = db) } },
-                    onMute = { onUpdateChannel(ChannelId.PADS) { it.copy(mute = !it.mute) } },
-                    onOpenFx = { onOpenChannelFx(ChannelId.PADS, FxTab.INPUT) },
+                    compact = false,
+                    extraToggleLabel = if (state.easyShowWebPlayer) {
+                        if (state.appCaptureRunning) "CAP ON" else "CAP"
+                    } else null,
+                    extraToggleActive = state.appCaptureRunning,
+                    onExtraToggle = onToggleAppCapture,
+                    onFader = { db ->
+                        val id = if (state.easyShowWebPlayer) ChannelId.APP else ChannelId.PADS
+                        onUpdateChannel(id) { it.copy(faderDb = db) }
+                    },
+                    onMute = {
+                        val id = if (state.easyShowWebPlayer) ChannelId.APP else ChannelId.PADS
+                        onUpdateChannel(id) { it.copy(mute = !it.mute) }
+                    },
+                    onOpenFx = {
+                        val id = if (state.easyShowWebPlayer) ChannelId.APP else ChannelId.PADS
+                        onOpenChannelFx(id, FxTab.INPUT)
+                    },
                     onResetClip = onResetClips,
                     modifier = Modifier
                         .weight(1f)
@@ -233,6 +290,7 @@ fun EasyModeScreen(
                     ch = masterCh,
                     meter = masterMeter,
                     accent = MixDeckColors.AccentAmber,
+                    compact = false,
                     extraToggleLabel = null,
                     extraToggleActive = false,
                     onExtraToggle = {},
@@ -246,14 +304,28 @@ fun EasyModeScreen(
                 )
             }
 
-            EasyQuickPadsGrid(
-                state = state,
-                onPadDown = onPadDown,
-                onPadUp = onPadUp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(170.dp)
-            )
+            if (state.easyShowWebPlayer) {
+                EmbeddedWebPlayer(
+                    url = state.webUrl,
+                    desktopMode = state.webDesktopMode,
+                    webViewHolder = webViewHolder,
+                    enableWebView = enableWebView,
+                    onUrlChanged = onNavigateWeb,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(centerAreaHeight)
+                        .testTag("easy_web_player")
+                )
+            } else {
+                EasyQuickPadsGrid(
+                    state = state,
+                    onPadDown = onPadDown,
+                    onPadUp = onPadUp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(centerAreaHeight)
+                )
+            }
         }
     }
 }
@@ -264,6 +336,7 @@ private fun EasyCompactChannel(
     ch: ChannelState,
     meter: ChannelMeterData,
     accent: Color,
+    compact: Boolean,
     extraToggleLabel: String?,
     extraToggleActive: Boolean,
     onExtraToggle: () -> Unit,
@@ -282,18 +355,20 @@ private fun EasyCompactChannel(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(6.dp),
+                .padding(if (compact) 4.dp else 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (compact) 26.dp else 32.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                IconButton(onClick = onOpenFx, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Tune, contentDescription = "FX $title", tint = MixDeckColors.AccentAmber, modifier = Modifier.size(16.dp))
+                Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                IconButton(onClick = onOpenFx, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Rounded.Tune, contentDescription = "FX $title", tint = MixDeckColors.AccentAmber, modifier = Modifier.size(15.dp))
                 }
             }
 
@@ -305,7 +380,7 @@ private fun EasyCompactChannel(
                     activeFg = MixDeckColors.ConsoleGround,
                     onClick = onExtraToggle,
                     modifier = Modifier.fillMaxWidth(),
-                    minHeight = 36.dp
+                    minHeight = if (compact) 30.dp else 36.dp
                 )
             }
 
@@ -316,7 +391,7 @@ private fun EasyCompactChannel(
                 activeFg = Color.White,
                 onClick = onMute,
                 modifier = Modifier.fillMaxWidth(),
-                minHeight = 40.dp
+                minHeight = if (compact) 32.dp else 40.dp
             )
 
             VerticalFaderAndMeter(
@@ -325,6 +400,7 @@ private fun EasyCompactChannel(
                 accentColor = accent,
                 onFaderChange = onFader,
                 onResetClip = onResetClip,
+                faderTestTag = "easy_fader_$title",
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -332,7 +408,9 @@ private fun EasyCompactChannel(
 
             Text(
                 text = "${MixerMath.formatDb(ch.faderDb)} dB",
-                style = TabularReadoutStyle.copy(fontSize = 11.sp)
+                style = TabularReadoutStyle.copy(fontSize = 10.sp),
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -342,6 +420,9 @@ private fun EasyCompactChannel(
 private fun EasyCenterDeck(
     state: MixerUiState,
     masterMeter: ChannelMeterData,
+    landscape: Boolean,
+    onToggleEasyWebPlayer: () -> Unit,
+    onToggleAppCapture: () -> Unit,
     onPickBgmFile: () -> Unit,
     onToggleBgmPlay: () -> Unit,
     onTriggerControlKey: (String) -> Unit,
@@ -349,6 +430,7 @@ private fun EasyCenterDeck(
     modifier: Modifier = Modifier
 ) {
     val micCh = state.channels[ChannelId.MIC.index]
+    val btnHeight = if (landscape) 36.dp else 44.dp
 
     Surface(
         color = MixDeckColors.ChassisSurface,
@@ -357,14 +439,33 @@ private fun EasyCenterDeck(
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(if (landscape) 7.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (landscape) 6.dp else 8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
+                TactileToggleButton(
+                    label = if (state.easyShowWebPlayer) "Pads" else "Web",
+                    active = state.easyShowWebPlayer,
+                    activeBg = MixDeckColors.AccentAmber,
+                    activeFg = MixDeckColors.ConsoleGround,
+                    onClick = onToggleEasyWebPlayer,
+                    minHeight = btnHeight,
+                    modifier = Modifier.testTag("btn_easy_mode_switch")
+                )
+
+                TactileToggleButton(
+                    label = if (state.appCaptureRunning) "CAP ON" else "CAP",
+                    active = state.appCaptureRunning,
+                    activeBg = MixDeckColors.MeterGreen,
+                    activeFg = MixDeckColors.ConsoleGround,
+                    onClick = onToggleAppCapture,
+                    minHeight = btnHeight
+                )
+
                 Button(
                     onClick = onPickBgmFile,
                     colors = ButtonDefaults.buttonColors(
@@ -373,29 +474,27 @@ private fun EasyCenterDeck(
                     ),
                     border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.height(44.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.height(btnHeight)
                 ) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Track", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("BGM", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (state.bgm.hasTrack) state.bgm.trackName else "No BGM selected",
-                        fontSize = 12.sp,
+                        text = if (state.bgm.hasTrack) state.bgm.trackName else "No BGM",
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (state.bgm.hasTrack) {
-                            "${MixerMath.formatTimeSec(state.bgm.positionSec)} / ${MixerMath.formatTimeSec(state.bgm.durationSec)}"
-                        } else {
-                            "Master Peak ${MixerMath.formatDb(MixerMath.linearToDb(maxOf(masterMeter.peakL, masterMeter.peakR)))} dB"
-                        },
-                        style = TabularReadoutStyle.copy(fontSize = 11.sp, color = MixDeckColors.TextSecondary)
+                        text = "M ${MixerMath.formatDb(MixerMath.linearToDb(maxOf(masterMeter.peakL, masterMeter.peakR)))} dB",
+                        style = TabularReadoutStyle.copy(fontSize = 10.sp, color = MixDeckColors.TextSecondary),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
@@ -405,8 +504,8 @@ private fun EasyCenterDeck(
                     holdL = masterMeter.holdL,
                     holdR = masterMeter.holdR,
                     modifier = Modifier
-                        .width(18.dp)
-                        .height(36.dp),
+                        .width(14.dp)
+                        .height(if (landscape) 28.dp else 34.dp),
                     segments = 10
                 )
 
@@ -419,7 +518,8 @@ private fun EasyCenterDeck(
                     ),
                     border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(44.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.height(btnHeight)
                 ) {
                     Icon(
                         if (state.bgm.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -428,36 +528,63 @@ private fun EasyCenterDeck(
                 }
             }
 
-            // 4 Customizable Control Keys
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                state.controlKeys.forEach { key ->
-                    val isActive = when (key.id) {
-                        "mic_reverb" -> micCh.reverbEnabled
-                        "mic_gate" -> micCh.gateEnabled
-                        "duck_bgm" -> state.bgm.ducked
-                        "mute_mic" -> micCh.mute
-                        else -> false
+            if (landscape) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    state.controlKeys.forEach { key ->
+                        val isActive = isControlKeyActive(key.id, micCh, state.bgm.ducked)
+                        EasyControlKeyButton(
+                            key = key,
+                            active = isActive,
+                            compact = true,
+                            onPress = { onTriggerControlKey(key.id) },
+                            onCycleColor = { onCycleControlKeyColor(key.id) },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
-                    EasyControlKeyButton(
-                        key = key,
-                        active = isActive,
-                        onPress = { onTriggerControlKey(key.id) },
-                        onCycleColor = { onCycleControlKeyColor(key.id) },
-                        modifier = Modifier.weight(1f)
-                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (r in 0 until 2) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            for (c in 0 until 2) {
+                                val key = state.controlKeys[r * 2 + c]
+                                val isActive = isControlKeyActive(key.id, micCh, state.bgm.ducked)
+                                EasyControlKeyButton(
+                                    key = key,
+                                    active = isActive,
+                                    compact = false,
+                                    onPress = { onTriggerControlKey(key.id) },
+                                    onCycleColor = { onCycleControlKeyColor(key.id) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+private fun isControlKeyActive(keyId: String, micCh: ChannelState, bgmDucked: Boolean): Boolean = when (keyId) {
+    "mic_reverb" -> micCh.reverbEnabled
+    "mic_gate" -> micCh.gateEnabled
+    "duck_bgm" -> bgmDucked
+    "mute_mic" -> micCh.mute
+    else -> false
+}
+
 @Composable
 private fun EasyControlKeyButton(
     key: ControlKeyConfig,
     active: Boolean,
+    compact: Boolean,
     onPress: () -> Unit,
     onCycleColor: () -> Unit,
     modifier: Modifier = Modifier
@@ -472,7 +599,9 @@ private fun EasyControlKeyButton(
         contentColor = fg,
         border = BorderStroke(1.dp, if (active) Color.White else Color(preset.bgHex)),
         shape = RoundedCornerShape(8.dp),
-        modifier = modifier.height(52.dp)
+        modifier = modifier
+            .height(if (compact) 40.dp else 46.dp)
+            .testTag("control_key_${key.id}")
     ) {
         Row(
             modifier = Modifier
@@ -485,7 +614,8 @@ private fun EasyControlKeyButton(
                 text = key.label,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                maxLines = 2,
+                maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
@@ -534,6 +664,7 @@ private fun EasyQuickPadsGrid(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .testTag("easy_pad_${pad.index}")
                             .clip(RoundedCornerShape(8.dp))
                             .background(bg)
                             .border(
@@ -557,7 +688,8 @@ private fun EasyQuickPadsGrid(
                             color = fg,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 2,
+                            maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

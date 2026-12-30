@@ -57,6 +57,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,182 +86,351 @@ fun SamplePadsScreen(
     onOpenPadEditor: (Int) -> Unit,
     onDismissImportError: () -> Unit
 ) {
+    val cfg = LocalConfiguration.current
+    val isShortLandscape = cfg.screenHeightDp < 500
+    val isWide = cfg.screenWidthDp >= 600
+    val useSideRail = isWide && isShortLandscape
+
     val bankLabels = listOf("A", "B", "C", "D")
     val bankOffset = state.selectedPadBank * 16
     val bankPads = state.pads.subList(bankOffset, bankOffset + 16)
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MixDeckColors.ConsoleGround)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // Bank & Kit Toolbar
+    if (useSideRail) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MixDeckColors.ConsoleGround)
+                .padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            bankLabels.forEachIndexed { idx, label ->
-                TactileToggleButton(
-                    label = "Bank $label",
-                    active = state.selectedPadBank == idx,
-                    activeBg = MixDeckColors.AccentAmber,
-                    activeFg = MixDeckColors.ConsoleGround,
-                    onClick = { onSelectBank(idx) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                onClick = onOpenKitManager,
-                color = MixDeckColors.ChassisSurface,
-                border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
-                shape = RoundedCornerShape(8.dp),
+            // Left control rail preserves full vertical height for 4x4 pad grid
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
+                    .width(126.dp)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Kit: ${state.activeKitName}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MixDeckColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Save,
-                        contentDescription = "Manage Kits",
-                        tint = MixDeckColors.AccentAmber,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-
-            Button(
-                onClick = onToggleEditMode,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (state.padEditMode) MixDeckColors.SoloCyan else MixDeckColors.StripSurface,
-                    contentColor = if (state.padEditMode) MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary
-                ),
-                border = BorderStroke(1.dp, if (state.padEditMode) MixDeckColors.SoloCyan else MixDeckColors.ControlBorder),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier.height(44.dp)
-            ) {
-                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (state.padEditMode) "Editing" else "Edit", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-
-            Button(
-                onClick = onStopAll,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MixDeckColors.MuteRed,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-                modifier = Modifier.height(44.dp)
-            ) {
-                Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(2.dp))
-                Text("Stop", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        // Import Loading / Error Banner (R-27)
-        when (val status = state.importStatus) {
-            is ImportStatus.Loading -> {
-                Surface(
-                    color = MixDeckColors.ChassisSurface,
-                    border = BorderStroke(1.dp, MixDeckColors.AccentAmber),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(status.targetLabel, fontSize = 12.sp, color = MixDeckColors.TextPrimary)
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MixDeckColors.AccentAmber,
-                            trackColor = MixDeckColors.StripSurface
-                        )
+                for (r in 0 until 2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (c in 0 until 2) {
+                            val idx = r * 2 + c
+                            TactileToggleButton(
+                                label = "Bank ${bankLabels[idx]}",
+                                active = state.selectedPadBank == idx,
+                                activeBg = MixDeckColors.AccentAmber,
+                                activeFg = MixDeckColors.ConsoleGround,
+                                onClick = { onSelectBank(idx) },
+                                minHeight = 36.dp,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
-            }
-            is ImportStatus.Error -> {
+
                 Surface(
-                    color = MixDeckColors.MuteRed,
+                    onClick = onOpenKitManager,
+                    color = MixDeckColors.ChassisSurface,
+                    border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .testTag("btn_pad_edit")
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .fillMaxSize()
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = status.message,
-                            color = Color.White,
-                            fontSize = 12.sp,
+                            text = state.activeKitName,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MixDeckColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = onDismissImportError) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Dismiss error", tint = Color.White)
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Save,
+                            contentDescription = "Manage Kits",
+                            tint = MixDeckColors.AccentAmber,
+                            modifier = Modifier.size(15.dp)
+                        )
                     }
                 }
-            }
-            ImportStatus.Idle -> Unit
-        }
 
-        // 4x4 Sample Pad Matrix
+                Button(
+                    onClick = onToggleEditMode,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (state.padEditMode) MixDeckColors.SoloCyan else MixDeckColors.StripSurface,
+                        contentColor = if (state.padEditMode) MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary
+                    ),
+                    border = BorderStroke(1.dp, if (state.padEditMode) MixDeckColors.SoloCyan else MixDeckColors.ControlBorder),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .testTag("btn_pad_edit")
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (state.padEditMode) "Editing" else "Edit Pads", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+
+                Button(
+                    onClick = onStopAll,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MixDeckColors.MuteRed,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .testTag("btn_pad_edit")
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Stop All", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ImportStatusBanner(state.importStatus, onDismissImportError)
+                PadMatrixGrid(
+                    bankPads = bankPads,
+                    activePadsMask = state.telemetry.activePadsMask,
+                    editMode = state.padEditMode,
+                    compact = true,
+                    onPadDown = onPadDown,
+                    onPadUp = onPadUp,
+                    onOpenPadEditor = onOpenPadEditor,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            }
+        }
+    } else {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
+                .fillMaxSize()
+                .background(MixDeckColors.ConsoleGround)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            for (row in 0 until 4) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                bankLabels.forEachIndexed { idx, label ->
+                    TactileToggleButton(
+                        label = "Bank $label",
+                        active = state.selectedPadBank == idx,
+                        activeBg = MixDeckColors.AccentAmber,
+                        activeFg = MixDeckColors.ConsoleGround,
+                        onClick = { onSelectBank(idx) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = onOpenKitManager,
+                    color = MixDeckColors.ChassisSurface,
+                    border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Kit: ${state.activeKitName}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MixDeckColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Save,
+                            contentDescription = "Manage Kits",
+                            tint = MixDeckColors.AccentAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onToggleEditMode,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (state.padEditMode) MixDeckColors.SoloCyan else MixDeckColors.StripSurface,
+                        contentColor = if (state.padEditMode) MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary
+                    ),
+                    border = BorderStroke(1.dp, if (state.padEditMode) MixDeckColors.SoloCyan else MixDeckColors.ControlBorder),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier
+                        .height(44.dp)
+                        .testTag("btn_pad_edit")
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (state.padEditMode) "Editing" else "Edit", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+
+                Button(
+                    onClick = onStopAll,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MixDeckColors.MuteRed,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.height(44.dp)
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(2.dp))
+                    Text("Stop", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+            }
+
+            ImportStatusBanner(state.importStatus, onDismissImportError)
+
+            PadMatrixGrid(
+                bankPads = bankPads,
+                activePadsMask = state.telemetry.activePadsMask,
+                editMode = state.padEditMode,
+                compact = false,
+                onPadDown = onPadDown,
+                onPadUp = onPadUp,
+                onOpenPadEditor = onOpenPadEditor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ImportStatusBanner(
+    status: ImportStatus,
+    onDismissImportError: () -> Unit
+) {
+    when (status) {
+        is ImportStatus.Loading -> {
+            Surface(
+                color = MixDeckColors.ChassisSurface,
+                border = BorderStroke(1.dp, MixDeckColors.AccentAmber),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(status.targetLabel, fontSize = 12.sp, color = MixDeckColors.TextPrimary)
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MixDeckColors.AccentAmber,
+                        trackColor = MixDeckColors.StripSurface
+                    )
+                }
+            }
+        }
+        is ImportStatus.Error -> {
+            Surface(
+                color = MixDeckColors.MuteRed,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    for (col in 0 until 4) {
-                        val pad = bankPads[row * 4 + col]
-                        val isActive = ((state.telemetry.activePadsMask ushr pad.index) and 1L) == 1L
-                        SamplePadTile(
-                            pad = pad,
-                            isPlaying = isActive,
-                            editMode = state.padEditMode,
-                            onDown = { onPadDown(pad.index) },
-                            onUp = { onPadUp(pad.index) },
-                            onEdit = { onOpenPadEditor(pad.index) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
+                    Text(
+                        text = status.message,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismissImportError) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss error", tint = Color.White)
                     }
+                }
+            }
+        }
+        ImportStatus.Idle -> Unit
+    }
+}
+
+@Composable
+private fun PadMatrixGrid(
+    bankPads: List<PadState>,
+    activePadsMask: Long,
+    editMode: Boolean,
+    compact: Boolean,
+    onPadDown: (Int) -> Unit,
+    onPadUp: (Int) -> Unit,
+    onOpenPadEditor: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val gap = if (compact) 6.dp else 8.dp
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(gap)
+    ) {
+        for (row in 0 until 4) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(gap)
+            ) {
+                for (col in 0 until 4) {
+                    val pad = bankPads[row * 4 + col]
+                    val isActive = ((activePadsMask ushr pad.index) and 1L) == 1L
+                    SamplePadTile(
+                        pad = pad,
+                        isPlaying = isActive,
+                        editMode = editMode,
+                        compact = compact,
+                        onDown = { onPadDown(pad.index) },
+                        onUp = { onPadUp(pad.index) },
+                        onEdit = { onOpenPadEditor(pad.index) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
                 }
             }
         }
@@ -271,6 +442,7 @@ fun SamplePadTile(
     pad: PadState,
     isPlaying: Boolean,
     editMode: Boolean,
+    compact: Boolean = false,
     onDown: () -> Unit,
     onUp: () -> Unit,
     onEdit: () -> Unit,
@@ -301,29 +473,49 @@ fun SamplePadTile(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .testTag("pad_${pad.index}")
+            .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
-            .border(if (isPlaying) 2.5.dp else 1.dp, borderColor, RoundedCornerShape(10.dp))
+            .border(if (isPlaying) 2.5.dp else 1.dp, borderColor, RoundedCornerShape(8.dp))
             .then(gestureMod)
-            .padding(8.dp)
+            .padding(if (compact) 5.dp else 8.dp)
     ) {
         if (!pad.hasAudio) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "Assign pad ${pad.index + 1}",
-                    tint = MixDeckColors.TextSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = "Load",
-                    fontSize = 11.sp,
-                    color = MixDeckColors.TextSecondary
-                )
+            if (compact) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Assign pad ${pad.index + 1}",
+                        tint = MixDeckColors.TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text("Load", fontSize = 11.sp, color = MixDeckColors.TextSecondary, maxLines = 1, softWrap = false)
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Assign pad ${pad.index + 1}",
+                        tint = MixDeckColors.TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Load",
+                        fontSize = 11.sp,
+                        color = MixDeckColors.TextSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         } else {
             Column(
@@ -339,31 +531,31 @@ fun SamplePadTile(
                         text = pad.mode.shortLabel,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = fgColor.copy(alpha = 0.85f)
+                        color = fgColor.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        softWrap = false
                     )
-                    if (pad.chokeGroup > 0) {
-                        Text(
-                            text = "C${pad.chokeGroup}",
+                    Text(
+                        text = when {
+                            isPlaying -> "PLAY"
+                            pad.chokeGroup > 0 -> "C${pad.chokeGroup}"
+                            else -> "${(pad.volume * 100).toInt()}%"
+                        },
+                        style = TabularReadoutStyle.copy(
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = fgColor
-                        )
-                    }
+                            color = fgColor.copy(alpha = 0.85f)
+                        ),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
                 Text(
                     text = pad.label.ifBlank { "Pad ${pad.index + 1}" },
-                    fontSize = 12.sp,
+                    fontSize = if (compact) 11.sp else 12.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = fgColor,
-                    maxLines = 2,
+                    maxLines = if (compact) 1 else 2,
                     overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (isPlaying) "PLAYING" else if (editMode) "TAP EDIT" else "${(pad.volume * 100).toInt()}%",
-                    style = TabularReadoutStyle.copy(
-                        fontSize = 10.sp,
-                        color = fgColor.copy(alpha = 0.85f)
-                    )
                 )
             }
         }
@@ -573,7 +765,7 @@ fun KitManagerDialog(
                             .weight(1f)
                             .height(44.dp)
                     ) {
-                        Text("Save Current", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Save Current", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                     Button(
                         onClick = onRestoreStarter,
@@ -586,7 +778,7 @@ fun KitManagerDialog(
                             .weight(1f)
                             .height(44.dp)
                     ) {
-                        Text("Starter Kit", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Starter Kit", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -630,7 +822,7 @@ fun KitManagerDialog(
                                             .weight(1f)
                                             .clickable { onLoadKit(kit.fileName) }
                                     ) {
-                                        Text(kit.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text(kit.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
                                             text = "${kit.assignedPads} active pads",
                                             fontSize = 11.sp,

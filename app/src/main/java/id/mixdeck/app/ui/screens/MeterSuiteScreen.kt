@@ -23,6 +23,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,6 +42,8 @@ fun MeterSuiteScreen(
     onResetClips: () -> Unit,
     onStartEngine: () -> Unit
 ) {
+    val cfg = LocalConfiguration.current
+    val isWide = cfg.screenWidthDp >= 600
     val telemetry = state.telemetry
     val masterMeter = telemetry.channels.getOrElse(ChannelId.MASTER.index) { ChannelMeterData() }
 
@@ -48,20 +52,22 @@ fun MeterSuiteScreen(
             .fillMaxSize()
             .background(MixDeckColors.ConsoleGround)
             .verticalScroll(rememberScrollState())
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(if (isWide) 8.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isWide) 8.dp else 12.dp)
     ) {
         if (!telemetry.isRunning) {
             Surface(
                 color = MixDeckColors.ChassisSurface,
                 border = BorderStroke(1.dp, MixDeckColors.AccentAmber),
                 shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("meter_stopped_banner")
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp),
+                        .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -89,131 +95,202 @@ fun MeterSuiteScreen(
             }
         }
 
-        // Master Stereo Meter + Numeric Telemetry
-        Surface(
-            color = MixDeckColors.ChassisSurface,
-            border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        if (isWide) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                MasterMeterCard(
+                    state = state,
+                    masterMeter = masterMeter,
+                    meterHeightDp = 165,
+                    onResetClips = onResetClips,
+                    modifier = Modifier.weight(1.15f)
+                )
+                ChannelBusLevelsCard(
+                    state = state,
+                    meterHeightDp = 165,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else {
+            MasterMeterCard(
+                state = state,
+                masterMeter = masterMeter,
+                meterHeightDp = 190,
+                onResetClips = onResetClips,
+                modifier = Modifier.fillMaxWidth()
+            )
+            ChannelBusLevelsCard(
+                state = state,
+                meterHeightDp = 170,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun MasterMeterCard(
+    state: MixerUiState,
+    masterMeter: ChannelMeterData,
+    meterHeightDp: Int,
+    onResetClips: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val telemetry = state.telemetry
+    Surface(
+        color = MixDeckColors.ChassisSurface,
+        border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Master Output Meter", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Button(
+                    onClick = onResetClips,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (masterMeter.clipped) MixDeckColors.MuteRed else MixDeckColors.StripSurface,
+                        contentColor = if (masterMeter.clipped) Color.White else MixDeckColors.TextPrimary
+                    ),
+                    border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(44.dp)
                 ) {
-                    Text("Master Output Meter", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Button(
-                        onClick = onResetClips,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (masterMeter.clipped) MixDeckColors.MuteRed else MixDeckColors.StripSurface,
-                            contentColor = if (masterMeter.clipped) Color.White else MixDeckColors.TextPrimary
-                        ),
-                        border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.height(44.dp)
-                    ) {
-                        Text(if (masterMeter.clipped) "CLIP! Reset" else "Reset Peak", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (masterMeter.clipped) "CLIP! Reset" else "Reset Peak",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(meterHeightDp.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxHeight(),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    listOf("0", "-12", "-24", "-48", "-60").forEach { mark ->
+                        Text(
+                            text = mark,
+                            style = TabularReadoutStyle.copy(fontSize = 10.sp, color = MixDeckColors.TextMuted)
+                        )
                     }
                 }
 
-                Row(
+                StereoLedBar(
+                    peakL = masterMeter.peakL,
+                    peakR = masterMeter.peakR,
+                    holdL = masterMeter.holdL,
+                    holdR = masterMeter.holdR,
+                    segments = 24,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(190.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .width(46.dp)
+                        .fillMaxHeight()
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    StereoLedBar(
-                        peakL = masterMeter.peakL,
-                        peakR = masterMeter.peakR,
-                        holdL = masterMeter.holdL,
-                        holdR = masterMeter.holdR,
-                        segments = 24,
-                        modifier = Modifier
-                            .width(56.dp)
-                            .fillMaxHeight()
+                    val peakMaxDb = MixerMath.linearToDb(maxOf(masterMeter.peakL, masterMeter.peakR))
+                    val rmsMaxDb = MixerMath.linearToDb(maxOf(masterMeter.rmsL, masterMeter.rmsR))
+                    val holdMaxDb = MixerMath.linearToDb(maxOf(masterMeter.holdL, masterMeter.holdR))
+
+                    TelemetryRow("True Peak", "${MixerMath.formatDb(peakMaxDb)} dBFS")
+                    TelemetryRow("RMS Level", "${MixerMath.formatDb(rmsMaxDb)} dBFS")
+                    TelemetryRow("Peak Hold", "${MixerMath.formatDb(holdMaxDb)} dBFS")
+                    TelemetryRow(
+                        "Sample Rate",
+                        if (telemetry.isRunning) "${telemetry.sampleRate} Hz" else "--"
                     )
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val peakMaxDb = MixerMath.linearToDb(maxOf(masterMeter.peakL, masterMeter.peakR))
-                        val rmsMaxDb = MixerMath.linearToDb(maxOf(masterMeter.rmsL, masterMeter.rmsR))
-                        val holdMaxDb = MixerMath.linearToDb(maxOf(masterMeter.holdL, masterMeter.holdR))
-
-                        TelemetryRow("True Peak", "${MixerMath.formatDb(peakMaxDb)} dBFS")
-                        TelemetryRow("RMS Level", "${MixerMath.formatDb(rmsMaxDb)} dBFS")
-                        TelemetryRow("Peak Hold", "${MixerMath.formatDb(holdMaxDb)} dBFS")
-                        TelemetryRow(
-                            "Sample Rate",
-                            if (telemetry.isRunning) "${telemetry.sampleRate} Hz" else "--"
-                        )
-                        TelemetryRow(
-                            "Burst / Latency",
-                            if (telemetry.isRunning) "${telemetry.framesPerBurst}f / ${"%.1f".format(telemetry.estimatedLatencyMs)} ms" else "--"
-                        )
-                        TelemetryRow(
-                            "Buffer XRuns",
-                            if (telemetry.isRunning) "${telemetry.xrunCount}" else "--"
-                        )
-                    }
+                    TelemetryRow(
+                        "Burst / Latency",
+                        if (telemetry.isRunning) "${telemetry.framesPerBurst}f / ${"%.1f".format(telemetry.estimatedLatencyMs)} ms" else "--"
+                    )
+                    TelemetryRow(
+                        "XRuns / App Cap",
+                        if (telemetry.isRunning) "${telemetry.xrunCount} / ${if (telemetry.appCaptureActive) "LIVE" else "IDLE"}" else "--"
+                    )
                 }
             }
         }
+    }
+}
 
-        // All 5 Channel Bars
-        Surface(
-            color = MixDeckColors.ChassisSurface,
-            border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
+@Composable
+private fun ChannelBusLevelsCard(
+    state: MixerUiState,
+    meterHeightDp: Int,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MixDeckColors.ChassisSurface,
+        border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Text("Channel Bus Levels", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(meterHeightDp.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                Text("Channel Bus Levels", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(170.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    ChannelId.entries.forEach { ch ->
-                        val m = telemetry.channels.getOrElse(ch.index) { ChannelMeterData() }
-                        Column(
+                ChannelId.entries.forEach { ch ->
+                    val m = state.telemetry.channels.getOrElse(ch.index) { ChannelMeterData() }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = MixerMath.formatDb(MixerMath.linearToDb(maxOf(m.peakL, m.peakR))),
+                            style = TabularReadoutStyle.copy(fontSize = 10.sp, color = MixDeckColors.TextSecondary),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        StereoLedBar(
+                            peakL = m.peakL,
+                            peakR = m.peakR,
+                            holdL = m.holdL,
+                            holdR = m.holdR,
+                            segments = 16,
                             modifier = Modifier
+                                .width(22.dp)
                                 .weight(1f)
-                                .fillMaxHeight(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = MixerMath.formatDb(MixerMath.linearToDb(maxOf(m.peakL, m.peakR))),
-                                style = TabularReadoutStyle.copy(fontSize = 10.sp, color = MixDeckColors.TextSecondary)
-                            )
-                            StereoLedBar(
-                                peakL = m.peakL,
-                                peakR = m.peakR,
-                                holdL = m.holdL,
-                                holdR = m.holdR,
-                                segments = 16,
-                                modifier = Modifier
-                                    .width(24.dp)
-                                    .weight(1f)
-                            )
-                            Text(
-                                text = ch.shortLabel,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (m.clipped) MixDeckColors.MuteRed else MixDeckColors.TextPrimary
-                            )
-                        }
+                        )
+                        Text(
+                            text = ch.shortLabel,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (m.clipped) MixDeckColors.MuteRed else MixDeckColors.TextPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
@@ -227,7 +304,7 @@ private fun TelemetryRow(label: String, value: String) {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, fontSize = 12.sp, color = MixDeckColors.TextSecondary)
-        Text(value, style = TabularReadoutStyle)
+        Text(label, fontSize = 11.sp, color = MixDeckColors.TextSecondary, maxLines = 1)
+        Text(value, style = TabularReadoutStyle.copy(fontSize = 11.sp), maxLines = 1, softWrap = false)
     }
 }

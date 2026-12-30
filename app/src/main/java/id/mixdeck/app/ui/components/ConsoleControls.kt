@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SettingsInputComponent
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
@@ -51,6 +52,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -71,24 +74,36 @@ fun TopConsoleBar(
     onToggleEngine: () -> Unit,
     onStopAll: () -> Unit
 ) {
+    val cfg = LocalConfiguration.current
+    val isShortLandscape = cfg.screenHeightDp < 500
+    val isCompactPhone = cfg.screenWidthDp < 360
+
+    val barPadV = if (isShortLandscape) 3.dp else 6.dp
+    val barPadH = if (isCompactPhone) 8.dp else 12.dp
+    val btnHeight = if (isShortLandscape) 36.dp else 44.dp
+    val btnPadH = if (isCompactPhone) 8.dp else 10.dp
+
     Surface(
         color = MixDeckColors.ChassisSurface,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("top_bar")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = barPadH, vertical = barPadV),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(if (isShortLandscape) 28.dp else 32.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(MixDeckColors.StripSurface)
                         .border(1.dp, MixDeckColors.ControlBorder, RoundedCornerShape(6.dp)),
@@ -98,16 +113,20 @@ fun TopConsoleBar(
                         text = "MD",
                         color = MixDeckColors.AccentAmber,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 12.sp
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "MixDeck",
                         color = MixDeckColors.TextPrimary,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        maxLines = 1
+                        fontSize = if (isShortLandscape) 13.sp else 14.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = if (telemetry.isRunning) {
@@ -116,17 +135,19 @@ fun TopConsoleBar(
                             "Engine Off"
                         },
                         style = TabularReadoutStyle.copy(
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             color = MixDeckColors.TextSecondary
                         ),
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Button(
                     onClick = onToggleEngine,
@@ -139,19 +160,23 @@ fun TopConsoleBar(
                         if (telemetry.isRunning) MixDeckColors.MeterGreen else MixDeckColors.ControlBorder
                     ),
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier.height(44.dp)
+                    contentPadding = PaddingValues(horizontal = btnPadH, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(btnHeight)
+                        .testTag("btn_engine_toggle")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PowerSettingsNew,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = if (telemetry.isRunning) "LIVE" else "START",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
@@ -162,19 +187,23 @@ fun TopConsoleBar(
                         contentColor = Color.White
                     ),
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier.height(44.dp)
+                    contentPadding = PaddingValues(horizontal = btnPadH, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(btnHeight)
+                        .testTag("btn_stop_all")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Stop,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(3.dp))
                     Text(
-                        text = "STOP ALL",
+                        text = if (isCompactPhone) "STOP" else "STOP ALL",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -187,17 +216,22 @@ fun PersistentBottomDock(
     activeTab: DockTab,
     onSelectTab: (DockTab) -> Unit
 ) {
+    val cfg = LocalConfiguration.current
+    val isShortLandscape = cfg.screenHeightDp < 500
+    val dockHeight = if (isShortLandscape) 44.dp else 58.dp
+
     Surface(
         color = MixDeckColors.ChassisSurface,
         border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
+            .testTag("bottom_dock")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
+                .height(dockHeight)
                 .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
@@ -208,43 +242,95 @@ fun PersistentBottomDock(
                     DockTab.MIXER -> Icons.Rounded.GraphicEq
                     DockTab.PADS -> Icons.Rounded.GridView
                     DockTab.EASY -> Icons.Rounded.Dashboard
+                    DockTab.WEB -> Icons.Rounded.Public
                     DockTab.METER -> Icons.Rounded.Speed
                     DockTab.AUDIO -> Icons.Rounded.SettingsInputComponent
                 }
                 val fg = if (selected) MixDeckColors.AccentAmber else MixDeckColors.TextSecondary
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) MixDeckColors.StripSurface else Color.Transparent)
-                        .clickable { onSelectTab(tab) }
-                        .semantics { contentDescription = tab.label },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
+
+                if (isShortLandscape) {
                     Box(
                         modifier = Modifier
-                            .width(26.dp)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(if (selected) MixDeckColors.AccentAmber else Color.Transparent)
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = fg,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = tab.label,
-                        color = fg,
-                        fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (selected) MixDeckColors.StripSurface else Color.Transparent)
+                            .clickable { onSelectTab(tab) }
+                            .testTag("dock_${tab.name}")
+                            .semantics { contentDescription = tab.label },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(32.dp)
+                                    .height(2.dp)
+                                    .clip(RoundedCornerShape(1.dp))
+                                    .background(if (selected) MixDeckColors.AccentAmber else Color.Transparent)
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = fg,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = tab.label,
+                                    color = fg,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) MixDeckColors.StripSurface else Color.Transparent)
+                            .clickable { onSelectTab(tab) }
+                            .testTag("dock_${tab.name}")
+                            .semantics { contentDescription = tab.label },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(26.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (selected) MixDeckColors.AccentAmber else Color.Transparent)
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = fg,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = tab.label,
+                            color = fg,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -271,13 +357,15 @@ fun TactileToggleButton(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         ) {
             Text(
                 text = label,
                 fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                maxLines = 1
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -298,8 +386,17 @@ fun LabeledSlider(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, fontSize = 12.sp, color = MixDeckColors.TextSecondary, fontWeight = FontWeight.Medium)
-            Text(valueText, style = TabularReadoutStyle)
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                color = MixDeckColors.TextSecondary,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(valueText, style = TabularReadoutStyle, maxLines = 1, softWrap = false)
         }
         Slider(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
@@ -321,10 +418,20 @@ fun VerticalFaderAndMeter(
     accentColor: Color,
     onFaderChange: (Float) -> Unit,
     onResetClip: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    faderTestTag: String? = null
 ) {
     var heightPx by remember { mutableStateOf(1f) }
     val faderPos = MixerMath.dbToFaderPos(faderDb)
+
+    val faderMod = Modifier
+        .weight(1f)
+        .fillMaxHeight()
+        .defaultMinSize(minWidth = 44.dp)
+        .clip(RoundedCornerShape(6.dp))
+        .background(MixDeckColors.MeterTrackBg)
+        .border(1.dp, MixDeckColors.ControlBorder, RoundedCornerShape(6.dp))
+        .let { if (faderTestTag != null) it.testTag(faderTestTag) else it }
 
     Row(
         modifier = modifier
@@ -335,13 +442,7 @@ fun VerticalFaderAndMeter(
     ) {
         // Vertical Studio Fader Track
         Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .defaultMinSize(minWidth = 44.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(MixDeckColors.MeterTrackBg)
-                .border(1.dp, MixDeckColors.ControlBorder, RoundedCornerShape(6.dp))
+            modifier = faderMod
                 .onSizeChanged { heightPx = it.height.toFloat().coerceAtLeast(1f) }
                 .pointerInput(Unit) {
                     detectTapGestures(
@@ -362,10 +463,9 @@ fun VerticalFaderAndMeter(
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 val trackX = size.width * 0.5f
-                val padY = 14.dp.toPx()
+                val padY = 12.dp.toPx()
                 val usableH = (size.height - padY * 2).coerceAtLeast(10f)
 
-                // Unity 0 dB tick mark at 0.78
                 val zeroY = padY + usableH * (1f - 0.78f)
                 drawLine(
                     color = MixDeckColors.TextSecondary,
@@ -374,7 +474,6 @@ fun VerticalFaderAndMeter(
                     strokeWidth = 1.5.dp.toPx()
                 )
 
-                // Center slot rail
                 drawLine(
                     color = MixDeckColors.ControlBorder,
                     start = Offset(trackX, padY),
@@ -382,7 +481,6 @@ fun VerticalFaderAndMeter(
                     strokeWidth = 3.dp.toPx()
                 )
 
-                // Active fill below thumb
                 val thumbY = padY + usableH * (1f - faderPos)
                 drawLine(
                     color = accentColor,
@@ -391,9 +489,8 @@ fun VerticalFaderAndMeter(
                     strokeWidth = 3.dp.toPx()
                 )
 
-                // Hardware fader cap
                 val capW = (size.width - 8.dp.toPx()).coerceAtLeast(22.dp.toPx())
-                val capH = 22.dp.toPx()
+                val capH = 20.dp.toPx()
                 val capLeft = (size.width - capW) * 0.5f
                 val capTop = (thumbY - capH * 0.5f).coerceIn(2.dp.toPx(), size.height - capH - 2.dp.toPx())
                 drawRoundRect(

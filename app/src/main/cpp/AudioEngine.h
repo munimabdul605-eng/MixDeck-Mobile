@@ -14,17 +14,18 @@
 namespace mixdeck {
 
 /**
- * 5-Channel real-time full-duplex Oboe Audio Engine:
- *   0 = MIC, 1 = PADS, 2 = BGM, 3 = FX_BUS, 4 = MASTER
+ * 6-Channel real-time full-duplex Oboe Audio Engine:
+ *   0 = MIC, 1 = PADS, 2 = BGM, 3 = APP, 4 = FX_BUS, 5 = MASTER
  */
 class AudioEngine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
 public:
-    static constexpr int kNumChannels = 5;
+    static constexpr int kNumChannels = 6;
     static constexpr int kChMic = 0;
     static constexpr int kChPads = 1;
     static constexpr int kChBgm = 2;
-    static constexpr int kChFxBus = 3;
-    static constexpr int kChMaster = 4;
+    static constexpr int kChApp = 3;
+    static constexpr int kChFxBus = 4;
+    static constexpr int kChMaster = 5;
     static constexpr int32_t kMaxChunkFrames = 2048;
 
     struct ChannelStrip {
@@ -39,6 +40,7 @@ public:
         std::atomic<bool> sendMute{false};
 
         ChannelEq eq;
+        VoiceDenoiser denoiser;
         NoiseGate gate;
         Compressor comp;
         StereoReverb reverb;
@@ -68,6 +70,8 @@ public:
     void setChannelSend(int ch, float level, bool preFader, bool sendMute);
     void setChannelFilter(int ch, bool hpfOn, float hpfHz, bool lpfOn, float lpfHz);
     void setChannelEq(int ch, bool eqOn, float lowDb, float midDb, float highDb);
+    void setChannelDenoise(int ch, bool enabled, float amount, float rangeDb);
+    void startChannelDenoiseLearn(int ch);
     void setChannelGate(int ch, bool gateOn, float thresholdDb);
     void setChannelCompressor(int ch, bool compOn, float thresholdDb, float ratio, float makeupDb);
     void setChannelReverb(int ch, bool revOn, float room, float damp, float wet);
@@ -81,6 +85,7 @@ public:
     void triggerPad(int idx);
     void releasePad(int idx);
     void stopAllPads();
+    void restoreStarterKit();
 
     void loadBgmPcm(const float* pcm, size_t count);
     void clearBgm();
@@ -88,7 +93,11 @@ public:
     void setBgmLoop(bool loop);
     void seekBgm(float norm);
 
-    // Telemetry snapshot (packs floats into caller array)
+    // App Capture PCM feed (CH 3)
+    void pushAppCapturePcm(const float* pcm, size_t count);
+    void clearAppCapture();
+
+    // Telemetry snapshot (packs 57 floats into caller array)
     void fillTelemetry(float* out, int length);
     uint64_t getActivePadsMask() const { return sampleEngine_.getActivePadsMask(); }
 
@@ -109,7 +118,7 @@ private:
 
     std::atomic<bool> running_{false};
     std::atomic<bool> micPermissionGranted_{false};
-    std::atomic<bool> micMonitorEnabled_{true};
+    std::atomic<bool> micMonitorEnabled_{false};
     std::atomic<int32_t> inputDeviceId_{0};
     std::atomic<int32_t> outputDeviceId_{0};
 
@@ -121,10 +130,11 @@ private:
     SoftLimiter masterLimiter_;
     SampleEngine sampleEngine_;
     BgmPlayer bgmPlayer_;
+    AppCaptureRingBuffer appCaptureRing_;
 
     // Pre-allocated audio callback scratch buffers (never reallocated in callback)
     std::array<float, kMaxChunkFrames> micMonoBuf_{};
-    std::array<std::array<float, kMaxChunkFrames * 2>, 4> chBufs_{};
+    std::array<std::array<float, kMaxChunkFrames * 2>, 5> chBufs_{};
     std::array<float, kMaxChunkFrames * 2> masterBuf_{};
 };
 

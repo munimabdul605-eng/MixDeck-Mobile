@@ -5,11 +5,13 @@ import android.media.AudioDeviceCallback
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import id.mixdeck.app.audio.AppCaptureStateHolder
 import id.mixdeck.app.audio.AudioDecoder
 import id.mixdeck.app.audio.AudioDeviceHelper
+import id.mixdeck.app.audio.AudioEngineGateway
 import id.mixdeck.app.audio.DecodeResult
 import id.mixdeck.app.audio.MixerForegroundService
-import id.mixdeck.app.audio.NativeAudioBridge
+import id.mixdeck.app.audio.NativeAudioEngineGateway
 import id.mixdeck.app.data.KitRepository
 import id.mixdeck.app.data.KitSnapshot
 import id.mixdeck.app.model.ChannelId
@@ -23,6 +25,8 @@ import id.mixdeck.app.model.MixerUiState
 import id.mixdeck.app.model.PadColorPreset
 import id.mixdeck.app.model.PadPlayMode
 import id.mixdeck.app.model.PadState
+import id.mixdeck.app.model.WebBookmark
+import id.mixdeck.app.model.defaultBookmarks
 import id.mixdeck.app.model.defaultChannels
 import id.mixdeck.app.model.defaultControlKeys
 import id.mixdeck.app.model.defaultPads
@@ -38,7 +42,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-class MixerViewModel(app: Application) : AndroidViewModel(app) {
+class MixerViewModel internal constructor(
+    app: Application,
+    private val engine: AudioEngineGateway,
+    autoInit: Boolean
+) : AndroidViewModel(app) {
+
+    constructor(app: Application) : this(app, NativeAudioEngineGateway, true)
 
     private val repo = KitRepository(app.filesDir)
     private val _uiState = MutableStateFlow(MixerUiState())
@@ -46,10 +56,26 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
 
     private var telemetryJob: Job? = null
     private var deviceCallback: AudioDeviceCallback? = null
-    private val telemetryBuffer = FloatArray(47)
+    private val telemetryBuffer = FloatArray(57)
 
     init {
-        restoreSessionAndDevices()
+        observeAppCaptureState()
+        if (autoInit) {
+            restoreSessionAndDevices()
+        }
+    }
+
+    private fun observeAppCaptureState() {
+        viewModelScope.launch {
+            AppCaptureStateHolder.state.collect { cap ->
+                _uiState.update {
+                    it.copy(
+                        appCaptureRunning = cap.isCapturing,
+                        appCaptureError = cap.errorMessage
+                    )
+                }
+            }
+        }
     }
 
     private fun restoreSessionAndDevices() {
@@ -61,6 +87,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
                 channels = saved?.channels ?: defaultChannels(),
                 pads = saved?.pads ?: defaultPads(),
                 controlKeys = saved?.controlKeys ?: defaultControlKeys(),
+                bookmarks = saved?.bookmarks ?: defaultBookmarks(),
                 activeKitName = saved?.kitName ?: "Starter Kit",
                 savedKits = kits
             )
@@ -82,7 +109,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setMicPermissionGranted(granted: Boolean) {
-        NativeAudioBridge.setMicPermissionGranted(granted)
+        engine.setMicPermissionGranted(granted)
         _uiState.update { it.copy(micPermissionGranted = granted) }
     }
 
@@ -97,7 +124,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
     fun startEngine() {
         val ctx = getApplication<Application>()
         syncAllToNative()
-        val started = NativeAudioBridge.startEngine()
+        val started = engine.startEngine()
         if (started) {
             MixerForegroundService.start(ctx)
             startTelemetryLoop()
@@ -116,7 +143,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopEngine() {
         val ctx = getApplication<Application>()
-        NativeAudioBridge.stopEngine()
+        engine.stopEngine()
         MixerForegroundService.stop(ctx)
         telemetryJob?.cancel()
         _uiState.update {
@@ -128,7 +155,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun ensureEngineRunning() {
-        if (!NativeAudioBridge.isRunning()) {
+        if (!engine.isRunning()) {
             startEngine()
         }
     }
@@ -137,9 +164,9 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
         telemetryJob?.cancel()
         telemetryJob = viewModelScope.launch {
             while (isActive) {
-                NativeAudioBridge.getTelemetry(telemetryBuffer)
-                val mask = NativeAudioBridge.getActivePadsMask()
-                val channels = List(5) { idx ->
+                engine.getTelemetry(telemetryBuffer)
+                val mask = engine.getActivePadsMask()
+                val channels = List(ChannelId.entries.size) { idx ->
                     val base = idx * 8
                     ChannelMeterData(
                         peakL = telemetryBuffer[base + 0],
@@ -152,13 +179,15 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
                         compGrDb = telemetryBuffer[base + 7]
                     )
                 }
-                val running = telemetryBuffer[40] > 0.5f
-                val sr = telemetryBuffer[41].toInt().coerceAtLeast(8000)
-                val burst = telemetryBuffer[42].toInt().coerceAtLeast(32)
-                val latMs = telemetryBuffer[43]
-                val xruns = telemetryBuffer[44].toInt()
-                val bgmPos = telemetryBuffer[45]
-                val bgmDur = telemetryBuffer[46]
+                val running = telemetryBuffer[48] > 0.5f
+                val sr = telemetryBuffer[49].toInt().coerceAtLeast(8000)
+                val burst = telemetryBuffer[50].toInt().coerceAtLeast(32)
+                val latMs = telemetryBuffer[51]
+                val xruns = telemetryBuffer[52].toInt()
+                val bgmPos = telemetryBuffer[53]
+                val bgmDur = telemetryBuffer[54]
+                val learnProg = telemetryBuffer[55]
+                val capActive = telemetryBuffer[56] > 0.5f
 
                 _uiState.update { st ->
                     st.copy(
@@ -168,8 +197,10 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
                             framesPerBurst = burst,
                             estimatedLatencyMs = latMs,
                             xrunCount = xruns,
-                            channels = channels,
-                            activePadsMask = mask
+                            channels = if (running) channels else List(ChannelId.entries.size) { ChannelMeterData() },
+                            activePadsMask = if (running) mask else 0L,
+                            denoiseLearnProgress = learnProg,
+                            appCaptureActive = capActive
                         ),
                         bgm = st.bgm.copy(
                             positionSec = bgmPos,
@@ -177,6 +208,9 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
                             isPlaying = st.bgm.isPlaying && running && (bgmDur <= 0f || bgmPos < bgmDur || st.bgm.isLooping)
                         )
                     )
+                }
+                if (!running) {
+                    break
                 }
                 delay(33L)
             }
@@ -223,34 +257,101 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.update { it.copy(importStatus = ImportStatus.Idle) }
     }
 
+    fun clearAppCaptureError() {
+        AppCaptureStateHolder.clearError()
+    }
+
     fun setMicMonitorEnabled(enabled: Boolean) {
-        NativeAudioBridge.setMicMonitorEnabled(enabled)
+        engine.setMicMonitorEnabled(enabled)
         _uiState.update { it.copy(micMonitorEnabled = enabled) }
     }
 
     fun selectInputDevice(deviceId: Int) {
-        NativeAudioBridge.setInputDevice(deviceId)
+        engine.setInputDevice(deviceId)
         _uiState.update { it.copy(selectedInputDeviceId = deviceId) }
     }
 
     fun selectOutputDevice(deviceId: Int) {
-        NativeAudioBridge.setOutputDevice(deviceId)
+        engine.setOutputDevice(deviceId)
         _uiState.update { it.copy(selectedOutputDeviceId = deviceId) }
     }
 
     fun resetAllClips() {
-        NativeAudioBridge.resetClips()
+        engine.resetClips()
+    }
+
+    fun startDenoiseLearn(channelId: ChannelId) {
+        ensureEngineRunning()
+        engine.startChannelDenoiseLearn(channelId.index)
+    }
+
+    fun navigateWeb(rawInput: String) {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return
+        val normalized = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            trimmed
+        } else if (trimmed.contains(".") && !trimmed.contains(" ")) {
+            "https://$trimmed"
+        } else {
+            "https://m.youtube.com/results?search_query=${Uri.encode(trimmed)}"
+        }
+        _uiState.update { it.copy(webUrl = normalized) }
+    }
+
+    fun toggleWebDesktopMode() {
+        _uiState.update { it.copy(webDesktopMode = !it.webDesktopMode) }
+    }
+
+    fun toggleEasyWebPlayer() {
+        _uiState.update { it.copy(easyShowWebPlayer = !it.easyShowWebPlayer) }
+    }
+
+    fun addBookmark(title: String, url: String) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return
+        val cleanTitle = title.trim().ifEmpty {
+            Uri.parse(cleanUrl).host?.removePrefix("www.")?.removePrefix("m.") ?: "Bookmark"
+        }
+        _uiState.update { st ->
+            if (st.bookmarks.any { it.url == cleanUrl }) st
+            else st.copy(bookmarks = st.bookmarks + WebBookmark(cleanTitle, cleanUrl))
+        }
+        persistCurrentSession()
+    }
+
+    fun removeBookmark(url: String) {
+        _uiState.update { st ->
+            st.copy(bookmarks = st.bookmarks.filterNot { it.url == url })
+        }
+        persistCurrentSession()
     }
 
     fun updateChannel(channelId: ChannelId, transform: (ChannelState) -> ChannelState) {
+        updateChannelInternal(channelId, clearDuckOnManualFader = true, transform = transform)
+    }
+
+    private fun updateChannelInternal(
+        channelId: ChannelId,
+        clearDuckOnManualFader: Boolean,
+        transform: (ChannelState) -> ChannelState
+    ) {
         var updated: ChannelState? = null
         _uiState.update { st ->
+            val oldFader = st.channels.getOrNull(channelId.index)?.faderDb ?: 0f
             val list = st.channels.map { ch ->
                 if (ch.id == channelId) {
                     transform(ch).also { updated = it }
                 } else ch
             }
-            st.copy(channels = list)
+            val newFader = updated?.faderDb ?: oldFader
+            val clearDuck = clearDuckOnManualFader &&
+                channelId == ChannelId.BGM &&
+                st.bgm.ducked &&
+                kotlin.math.abs(newFader - oldFader) > 0.05f
+            st.copy(
+                channels = list,
+                bgm = if (clearDuck) st.bgm.copy(ducked = false) else st.bgm
+            )
         }
         updated?.let {
             pushChannelToNative(it)
@@ -269,18 +370,18 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         ensureEngineRunning()
-        NativeAudioBridge.triggerPad(padIndex)
+        engine.triggerPad(padIndex)
     }
 
     fun releasePadUp(padIndex: Int) {
         val pad = _uiState.value.pads.getOrNull(padIndex) ?: return
         if (pad.mode == PadPlayMode.HOLD && !_uiState.value.padEditMode) {
-            NativeAudioBridge.releasePad(padIndex)
+            engine.releasePad(padIndex)
         }
     }
 
     fun stopAllPads() {
-        NativeAudioBridge.stopAllPads()
+        engine.stopAllPads()
     }
 
     fun updatePadMeta(
@@ -307,7 +408,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
             st.copy(pads = next)
         }
         updatedPad?.let {
-            NativeAudioBridge.setPadParams(it.index, it.volume, it.mode.code, it.chokeGroup)
+            engine.setPadParams(it.index, it.volume, it.mode.code, it.chokeGroup)
             persistCurrentSession()
         }
     }
@@ -317,7 +418,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
         if (!oldFile.isNullOrBlank()) {
             runCatching { File(repo.samplesDir, oldFile).delete() }
         }
-        NativeAudioBridge.clearPad(padIndex)
+        engine.clearPad(padIndex)
         _uiState.update { st ->
             st.copy(
                 pads = st.pads.map {
@@ -342,7 +443,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
                 if (!AudioDecoder.copyUriToInternalFile(ctx, uri, destFile)) {
                     DecodeResult.Error("Cannot read selected audio file.")
                 } else {
-                    AudioDecoder.decodeFile(destFile, sr, maxSeconds = 45, displayName = name)
+                    AudioDecoder.decodeFile(destFile, sr, maxSeconds = 30, displayName = name)
                 }
             }
 
@@ -352,7 +453,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
                     if (!prevFile.isNullOrBlank() && prevFile != fileName) {
                         runCatching { File(repo.samplesDir, prevFile).delete() }
                     }
-                    NativeAudioBridge.loadPadPcm(padIndex, result.interleavedStereo)
+                    engine.loadPadPcm(padIndex, result.interleavedStereo)
                     val current = _uiState.value.pads.getOrNull(padIndex) ?: PadState(padIndex)
                     val nextPad = current.copy(
                         label = current.label.ifBlank { result.displayName.take(16) },
@@ -361,7 +462,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
                         localFileName = fileName,
                         durationSec = result.durationSec
                     )
-                    NativeAudioBridge.setPadParams(padIndex, nextPad.volume, nextPad.mode.code, nextPad.chokeGroup)
+                    engine.setPadParams(padIndex, nextPad.volume, nextPad.mode.code, nextPad.chokeGroup)
                     _uiState.update { st ->
                         st.copy(
                             pads = st.pads.map { if (it.index == padIndex) nextPad else it },
@@ -392,7 +493,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
                 if (!AudioDecoder.copyUriToInternalFile(ctx, uri, destFile)) {
                     DecodeResult.Error("Cannot read selected BGM file.")
                 } else {
-                    AudioDecoder.decodeFile(destFile, sr, maxSeconds = 600, displayName = name)
+                    AudioDecoder.decodeFile(destFile, sr, maxSeconds = 180, displayName = name)
                 }
             }
 
@@ -402,7 +503,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
                     if (!prevFile.isNullOrBlank() && prevFile != fileName) {
                         runCatching { File(repo.samplesDir, prevFile).delete() }
                     }
-                    NativeAudioBridge.loadBgmPcm(result.interleavedStereo)
+                    engine.loadBgmPcm(result.interleavedStereo)
                     _uiState.update { st ->
                         st.copy(
                             bgm = st.bgm.copy(
@@ -430,29 +531,37 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
         if (!bgm.hasTrack) return
         ensureEngineRunning()
         val next = !bgm.isPlaying
-        NativeAudioBridge.setBgmPlaying(next)
+        engine.setBgmPlaying(next)
         _uiState.update { it.copy(bgm = it.bgm.copy(isPlaying = next)) }
     }
 
     fun toggleBgmLoop() {
         val next = !_uiState.value.bgm.isLooping
-        NativeAudioBridge.setBgmLoop(next)
+        engine.setBgmLoop(next)
         _uiState.update { it.copy(bgm = it.bgm.copy(isLooping = next)) }
     }
 
     fun seekBgm(norm: Float) {
-        NativeAudioBridge.seekBgm(norm.coerceIn(0f, 1f))
+        val clamped = norm.coerceIn(0f, 1f)
+        engine.seekBgm(clamped)
+        _uiState.update { st ->
+            st.copy(bgm = st.bgm.copy(positionSec = clamped * st.bgm.durationSec))
+        }
     }
 
     fun triggerControlKey(keyId: String) {
         when (keyId) {
             "mic_reverb" -> {
                 val mic = _uiState.value.channels[ChannelId.MIC.index]
-                updateChannel(ChannelId.MIC) { it.copy(reverbEnabled = !mic.reverbEnabled) }
+                updateChannelInternal(ChannelId.MIC, clearDuckOnManualFader = false) {
+                    it.copy(reverbEnabled = !mic.reverbEnabled)
+                }
             }
             "mic_gate" -> {
                 val mic = _uiState.value.channels[ChannelId.MIC.index]
-                updateChannel(ChannelId.MIC) { it.copy(gateEnabled = !mic.gateEnabled) }
+                updateChannelInternal(ChannelId.MIC, clearDuckOnManualFader = false) {
+                    it.copy(gateEnabled = !mic.gateEnabled)
+                }
             }
             "duck_bgm" -> {
                 val bgm = _uiState.value.bgm
@@ -460,16 +569,22 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
                 if (!bgm.ducked) {
                     val pre = chBgm.faderDb
                     _uiState.update { it.copy(bgm = it.bgm.copy(ducked = true, preDuckFaderDb = pre)) }
-                    updateChannel(ChannelId.BGM) { it.copy(faderDb = (pre - 12f).coerceAtLeast(-60f)) }
+                    updateChannelInternal(ChannelId.BGM, clearDuckOnManualFader = false) {
+                        it.copy(faderDb = (pre - 12f).coerceAtLeast(-60f))
+                    }
                 } else {
                     val restore = bgm.preDuckFaderDb
                     _uiState.update { it.copy(bgm = it.bgm.copy(ducked = false)) }
-                    updateChannel(ChannelId.BGM) { it.copy(faderDb = restore) }
+                    updateChannelInternal(ChannelId.BGM, clearDuckOnManualFader = false) {
+                        it.copy(faderDb = restore)
+                    }
                 }
             }
             "mute_mic" -> {
                 val mic = _uiState.value.channels[ChannelId.MIC.index]
-                updateChannel(ChannelId.MIC) { it.copy(mute = !mic.mute) }
+                updateChannelInternal(ChannelId.MIC, clearDuckOnManualFader = false) {
+                    it.copy(mute = !mic.mute)
+                }
             }
         }
     }
@@ -491,7 +606,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveCurrentKit(name: String) {
         val st = _uiState.value
-        val snapshot = KitSnapshot(name, st.channels, st.pads, st.controlKeys)
+        val snapshot = KitSnapshot(name, st.channels, st.pads, st.controlKeys, st.bookmarks)
         repo.saveKit(name, snapshot)
         _uiState.update {
             it.copy(
@@ -508,6 +623,7 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
                 channels = snap.channels,
                 pads = snap.pads,
                 controlKeys = snap.controlKeys,
+                bookmarks = snap.bookmarks,
                 activeKitName = snap.kitName,
                 showKitManager = false
             )
@@ -523,12 +639,13 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun restoreFactoryStarterKit() {
-        NativeAudioBridge.stopAllPads()
+        engine.restoreStarterKit()
         _uiState.update {
             it.copy(
                 channels = defaultChannels(),
                 pads = defaultPads(),
                 controlKeys = defaultControlKeys(),
+                bookmarks = defaultBookmarks(),
                 activeKitName = "Starter Kit",
                 showKitManager = false
             )
@@ -546,13 +663,13 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
                 if (p.hasAudio && !p.isBuiltInStarter && !fileName.isNullOrBlank()) {
                     val file = File(repo.samplesDir, fileName)
                     if (file.exists()) {
-                        val res = AudioDecoder.decodeFile(file, sr, 45, p.label)
+                        val res = AudioDecoder.decodeFile(file, sr, 30, p.label)
                         if (res is DecodeResult.Success) {
-                            NativeAudioBridge.loadPadPcm(p.index, res.interleavedStereo)
+                            engine.loadPadPcm(p.index, res.interleavedStereo)
                         }
                     }
                 }
-                NativeAudioBridge.setPadParams(p.index, p.volume, p.mode.code, p.chokeGroup)
+                engine.setPadParams(p.index, p.volume, p.mode.code, p.chokeGroup)
             }
         }
     }
@@ -560,31 +677,32 @@ class MixerViewModel(app: Application) : AndroidViewModel(app) {
     private fun syncAllToNative() {
         _uiState.value.channels.forEach { pushChannelToNative(it) }
         _uiState.value.pads.forEach {
-            NativeAudioBridge.setPadParams(it.index, it.volume, it.mode.code, it.chokeGroup)
+            engine.setPadParams(it.index, it.volume, it.mode.code, it.chokeGroup)
         }
-        NativeAudioBridge.setMicMonitorEnabled(_uiState.value.micMonitorEnabled)
+        engine.setMicMonitorEnabled(_uiState.value.micMonitorEnabled)
     }
 
     private fun pushChannelToNative(ch: ChannelState) {
         val i = ch.id.index
-        NativeAudioBridge.setChannelGain(i, ch.gainDb)
-        NativeAudioBridge.setChannelFader(i, ch.faderDb)
-        NativeAudioBridge.setChannelPan(i, ch.pan)
-        NativeAudioBridge.setChannelMute(i, ch.mute)
-        NativeAudioBridge.setChannelSolo(i, ch.solo)
-        NativeAudioBridge.setChannelPhase(i, ch.phaseInvert)
-        NativeAudioBridge.setChannelSend(i, ch.sendLevel, ch.sendPreFader, ch.sendMute)
-        NativeAudioBridge.setChannelFilter(i, ch.hpfEnabled, ch.hpfFreqHz, ch.lpfEnabled, ch.lpfFreqHz)
-        NativeAudioBridge.setChannelEq(i, ch.eqEnabled, ch.eqLowDb, ch.eqMidDb, ch.eqHighDb)
-        NativeAudioBridge.setChannelGate(i, ch.gateEnabled, ch.gateThresholdDb)
-        NativeAudioBridge.setChannelCompressor(i, ch.compEnabled, ch.compThresholdDb, ch.compRatio, ch.compMakeupDb)
-        NativeAudioBridge.setChannelReverb(i, ch.reverbEnabled, ch.reverbRoom, ch.reverbDamp, ch.reverbWet)
-        NativeAudioBridge.setChannelDelay(i, ch.delayEnabled, ch.delayTimeMs, ch.delayFeedback, ch.delayPingPong, ch.delayWet)
+        engine.setChannelGain(i, ch.gainDb)
+        engine.setChannelFader(i, ch.faderDb)
+        engine.setChannelPan(i, ch.pan)
+        engine.setChannelMute(i, ch.mute)
+        engine.setChannelSolo(i, ch.solo)
+        engine.setChannelPhase(i, ch.phaseInvert)
+        engine.setChannelSend(i, ch.sendLevel, ch.sendPreFader, ch.sendMute)
+        engine.setChannelFilter(i, ch.hpfEnabled, ch.hpfFreqHz, ch.lpfEnabled, ch.lpfFreqHz)
+        engine.setChannelEq(i, ch.eqEnabled, ch.eqLowDb, ch.eqMidDb, ch.eqHighDb)
+        engine.setChannelDenoise(i, ch.denoiseEnabled, ch.denoiseAmount, ch.denoiseRangeDb)
+        engine.setChannelGate(i, ch.gateEnabled, ch.gateThresholdDb)
+        engine.setChannelCompressor(i, ch.compEnabled, ch.compThresholdDb, ch.compRatio, ch.compMakeupDb)
+        engine.setChannelReverb(i, ch.reverbEnabled, ch.reverbRoom, ch.reverbDamp, ch.reverbWet)
+        engine.setChannelDelay(i, ch.delayEnabled, ch.delayTimeMs, ch.delayFeedback, ch.delayPingPong, ch.delayWet)
     }
 
     private fun persistCurrentSession() {
         val st = _uiState.value
-        repo.saveLastSession(KitSnapshot(st.activeKitName, st.channels, st.pads, st.controlKeys))
+        repo.saveLastSession(KitSnapshot(st.activeKitName, st.channels, st.pads, st.controlKeys, st.bookmarks))
     }
 
     override fun onCleared() {

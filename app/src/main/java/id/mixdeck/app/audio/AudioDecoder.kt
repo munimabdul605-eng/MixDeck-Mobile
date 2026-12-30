@@ -100,7 +100,14 @@ object AudioDecoder {
 
         val codec = MediaCodec.createDecoderByType(mime)
         val rawBytes = ByteArrayOutputStream()
-        val maxRawBytes = maxSeconds * srcSampleRate * srcChannels * 4
+        val maxCapBytes = 96L * 1024L * 1024L
+
+        fun currentMaxRawBytes(): Long {
+            val bytesPerSample = if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) 4L else 2L
+            val computed = maxSeconds.toLong() * srcSampleRate.coerceAtLeast(8000).toLong() *
+                srcChannels.coerceAtLeast(1).toLong() * bytesPerSample
+            return min(maxCapBytes, computed)
+        }
 
         try {
             codec.configure(inputFormat, null, null, 0)
@@ -110,7 +117,7 @@ object AudioDecoder {
             var sawInputEos = false
             var sawOutputEos = false
 
-            while (!sawOutputEos && rawBytes.size() < maxRawBytes) {
+            while (!sawOutputEos && rawBytes.size().toLong() < currentMaxRawBytes()) {
                 if (!sawInputEos) {
                     val inIdx = codec.dequeueInputBuffer(10_000)
                     if (inIdx >= 0) {
@@ -174,7 +181,7 @@ object AudioDecoder {
         return DecodeResult.Success(resampled, displayName, durationSec)
     }
 
-    private fun convertRawToStereoFloat(bytes: ByteArray, channels: Int, pcmEncoding: Int): FloatArray {
+    internal fun convertRawToStereoFloat(bytes: ByteArray, channels: Int, pcmEncoding: Int): FloatArray {
         val bb = java.nio.ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         return if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
             val fb = bb.asFloatBuffer()
@@ -206,7 +213,7 @@ object AudioDecoder {
         }
     }
 
-    private fun resampleStereoLinear(src: FloatArray, srcRate: Int, dstRate: Int): FloatArray {
+    internal fun resampleStereoLinear(src: FloatArray, srcRate: Int, dstRate: Int): FloatArray {
         val srcFrames = src.size / 2
         if (srcFrames == 0) return FloatArray(0)
         if (srcRate == dstRate) return src

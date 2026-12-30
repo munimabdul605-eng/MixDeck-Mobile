@@ -1,7 +1,10 @@
 package id.mixdeck.app
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -20,13 +23,22 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import id.mixdeck.app.audio.AppCaptureStateHolder
+import id.mixdeck.app.audio.MixerForegroundService
+import id.mixdeck.app.model.ChannelId
 import id.mixdeck.app.model.ChannelMeterData
+import id.mixdeck.app.model.ChannelState
 import id.mixdeck.app.model.DockTab
+import id.mixdeck.app.model.FxTab
+import id.mixdeck.app.model.MixerUiState
+import id.mixdeck.app.model.PadPlayMode
 import id.mixdeck.app.ui.components.PersistentBottomDock
 import id.mixdeck.app.ui.components.TopConsoleBar
 import id.mixdeck.app.ui.screens.AudioRoutingScreen
@@ -37,6 +49,8 @@ import id.mixdeck.app.ui.screens.MeterSuiteScreen
 import id.mixdeck.app.ui.screens.MixerScreen
 import id.mixdeck.app.ui.screens.PadEditorSheet
 import id.mixdeck.app.ui.screens.SamplePadsScreen
+import id.mixdeck.app.ui.screens.WebPlayerScreen
+import id.mixdeck.app.ui.screens.WebViewHolder
 import id.mixdeck.app.ui.theme.MixDeckColors
 import id.mixdeck.app.ui.theme.MixDeckTheme
 import id.mixdeck.app.viewmodel.MixerViewModel
@@ -44,6 +58,7 @@ import id.mixdeck.app.viewmodel.MixerViewModel
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MixerViewModel by viewModels()
+    private val webViewHolder = WebViewHolder()
     private var pendingPadImportIdx: Int? = null
 
     private val permissionLauncher = registerForActivityResult(
@@ -74,158 +89,94 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val projectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            if (!viewModel.uiState.value.telemetry.isRunning) {
+                viewModel.startEngine()
+            }
+            val sr = viewModel.uiState.value.telemetry.sampleRate.coerceAtLeast(48000)
+            MixerForegroundService.startProjection(this, result.resultCode, data, sr)
+        } else {
+            AppCaptureStateHolder.setError("App Capture permission was cancelled.")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         checkAndRequestPermissions()
 
         setContent {
-            MixDeckTheme {
-                val state by viewModel.uiState.collectAsState()
-
-                Scaffold(
-                    containerColor = MixDeckColors.ConsoleGround,
-                    topBar = {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MixDeckColors.ChassisSurface)
-                                .statusBarsPadding()
-                        ) {
-                            TopConsoleBar(
-                                telemetry = state.telemetry,
-                                onToggleEngine = { viewModel.toggleEngine() },
-                                onStopAll = { viewModel.stopAllPads() }
-                            )
-                        }
-                    },
-                    bottomBar = {
-                        PersistentBottomDock(
-                            activeTab = state.activeTab,
-                            onSelectTab = { viewModel.selectTab(it) }
-                        )
-                    }
-                ) { innerPadding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                    ) {
-                        when (state.activeTab) {
-                            DockTab.MIXER -> MixerScreen(
-                                state = state,
-                                onUpdateChannel = viewModel::updateChannel,
-                                onOpenChannelFx = viewModel::openChannelFx,
-                                onResetClips = viewModel::resetAllClips,
-                                onPickBgmFile = { bgmFilePicker.launch(arrayOf("audio/*")) },
-                                onToggleBgmPlay = viewModel::toggleBgmPlay,
-                                onToggleBgmLoop = viewModel::toggleBgmLoop,
-                                onSeekBgm = viewModel::seekBgm
-                            )
-                            DockTab.PADS -> SamplePadsScreen(
-                                state = state,
-                                onSelectBank = viewModel::selectPadBank,
-                                onToggleEditMode = viewModel::togglePadEditMode,
-                                onOpenKitManager = { viewModel.setShowKitManager(true) },
-                                onStopAll = viewModel::stopAllPads,
-                                onPadDown = viewModel::triggerPadDown,
-                                onPadUp = viewModel::releasePadUp,
-                                onOpenPadEditor = viewModel::openPadEditor,
-                                onDismissImportError = viewModel::clearImportError
-                            )
-                            DockTab.EASY -> EasyModeScreen(
-                                state = state,
-                                onUpdateChannel = viewModel::updateChannel,
-                                onOpenChannelFx = viewModel::openChannelFx,
-                                onToggleMicMonitor = {
-                                    viewModel.setMicMonitorEnabled(!state.micMonitorEnabled)
-                                },
-                                onTriggerControlKey = viewModel::triggerControlKey,
-                                onCycleControlKeyColor = viewModel::cycleControlKeyColor,
-                                onPickBgmFile = { bgmFilePicker.launch(arrayOf("audio/*")) },
-                                onToggleBgmPlay = viewModel::toggleBgmPlay,
-                                onPadDown = viewModel::triggerPadDown,
-                                onPadUp = viewModel::releasePadUp,
-                                onResetClips = viewModel::resetAllClips
-                            )
-                            DockTab.METER -> MeterSuiteScreen(
-                                state = state,
-                                onResetClips = viewModel::resetAllClips,
-                                onStartEngine = viewModel::startEngine
-                            )
-                            DockTab.AUDIO -> AudioRoutingScreen(
-                                state = state,
-                                onRequestMicPermission = { checkAndRequestPermissions(forcePrompt = true) },
-                                onToggleEngine = viewModel::toggleEngine,
-                                onToggleMicMonitor = viewModel::setMicMonitorEnabled,
-                                onRefreshDevices = viewModel::refreshAudioDevices,
-                                onSelectInput = viewModel::selectInputDevice,
-                                onSelectOutput = viewModel::selectOutputDevice,
-                                onOpenKitManager = { viewModel.setShowKitManager(true) }
-                            )
-                        }
-
-                        state.statusNotice?.let { msg ->
-                            Snackbar(
-                                modifier = Modifier.padding(12.dp),
-                                containerColor = MixDeckColors.StripSurface,
-                                contentColor = MixDeckColors.TextPrimary,
-                                action = {
-                                    TextButton(onClick = viewModel::clearStatusNotice) {
-                                        Text("OK", color = MixDeckColors.AccentAmber)
-                                    }
-                                }
-                            ) {
-                                Text(msg)
-                            }
-                        }
-                    }
-
-                    // Channel FX Bottom Sheet
-                    state.editingChannelFx?.let { (chId, initialTab) ->
-                        val ch = state.channels[chId.index]
-                        val meter = state.telemetry.channels.getOrElse(chId.index) { ChannelMeterData() }
-                        ChannelFxSheet(
-                            channel = ch,
-                            meter = meter,
-                            initialTab = initialTab,
-                            onDismiss = viewModel::closeChannelFx,
-                            onUpdate = { fn -> viewModel.updateChannel(chId, fn) }
-                        )
-                    }
-
-                    // Pad Editor Bottom Sheet
-                    state.editingPadIndex?.let { padIdx ->
-                        val pad = state.pads[padIdx]
-                        PadEditorSheet(
-                            pad = pad,
-                            onDismiss = viewModel::closePadEditor,
-                            onPickFile = { idx ->
-                                pendingPadImportIdx = idx
-                                padFilePicker.launch(arrayOf("audio/*"))
-                            },
-                            onUpdateMeta = { lbl, clr, vol, mode, choke ->
-                                viewModel.updatePadMeta(padIdx, lbl, clr, vol, mode, choke)
-                            },
-                            onClearPad = { viewModel.clearPad(padIdx) }
-                        )
-                    }
-
-                    // Kit Manager Dialog
-                    if (state.showKitManager) {
-                        KitManagerDialog(
-                            activeKitName = state.activeKitName,
-                            savedKits = state.savedKits,
-                            onDismiss = { viewModel.setShowKitManager(false) },
-                            onSaveKit = viewModel::saveCurrentKit,
-                            onLoadKit = viewModel::loadKit,
-                            onDeleteKit = viewModel::deleteKit,
-                            onRestoreStarter = viewModel::restoreFactoryStarterKit
-                        )
-                    }
-                }
-            }
+            val state by viewModel.uiState.collectAsState()
+            MixDeckAppContent(
+                state = state,
+                webViewHolder = webViewHolder,
+                enableWebView = true,
+                onSelectTab = viewModel::selectTab,
+                onToggleEngine = viewModel::toggleEngine,
+                onStartEngine = viewModel::startEngine,
+                onStopAllPads = viewModel::stopAllPads,
+                onUpdateChannel = viewModel::updateChannel,
+                onOpenChannelFx = viewModel::openChannelFx,
+                onCloseChannelFx = viewModel::closeChannelFx,
+                onStartDenoiseLearn = viewModel::startDenoiseLearn,
+                onToggleMicMonitor = { viewModel.setMicMonitorEnabled(!state.micMonitorEnabled) },
+                onSetMicMonitor = viewModel::setMicMonitorEnabled,
+                onToggleAppCapture = { toggleAppCapture(state) },
+                onDismissCaptureError = viewModel::clearAppCaptureError,
+                onResetClips = viewModel::resetAllClips,
+                onPickBgmFile = { bgmFilePicker.launch(arrayOf("audio/*")) },
+                onToggleBgmPlay = viewModel::toggleBgmPlay,
+                onToggleBgmLoop = viewModel::toggleBgmLoop,
+                onSeekBgm = viewModel::seekBgm,
+                onSelectPadBank = viewModel::selectPadBank,
+                onTogglePadEditMode = viewModel::togglePadEditMode,
+                onSetShowKitManager = viewModel::setShowKitManager,
+                onPadDown = viewModel::triggerPadDown,
+                onPadUp = viewModel::releasePadUp,
+                onOpenPadEditor = viewModel::openPadEditor,
+                onClosePadEditor = viewModel::closePadEditor,
+                onPickPadFile = { idx ->
+                    pendingPadImportIdx = idx
+                    padFilePicker.launch(arrayOf("audio/*"))
+                },
+                onUpdatePadMeta = viewModel::updatePadMeta,
+                onClearPad = viewModel::clearPad,
+                onDismissImportError = viewModel::clearImportError,
+                onSaveKit = viewModel::saveCurrentKit,
+                onLoadKit = viewModel::loadKit,
+                onDeleteKit = viewModel::deleteKit,
+                onRestoreStarterKit = viewModel::restoreFactoryStarterKit,
+                onToggleEasyWebPlayer = viewModel::toggleEasyWebPlayer,
+                onTriggerControlKey = viewModel::triggerControlKey,
+                onCycleControlKeyColor = viewModel::cycleControlKeyColor,
+                onNavigateWeb = viewModel::navigateWeb,
+                onToggleWebDesktopMode = viewModel::toggleWebDesktopMode,
+                onAddBookmark = viewModel::addBookmark,
+                onRemoveBookmark = viewModel::removeBookmark,
+                onRequestMicPermission = { checkAndRequestPermissions(forcePrompt = true) },
+                onRefreshDevices = viewModel::refreshAudioDevices,
+                onSelectInput = viewModel::selectInputDevice,
+                onSelectOutput = viewModel::selectOutputDevice,
+                onClearStatusNotice = viewModel::clearStatusNotice
+            )
         }
+    }
+
+    private fun toggleAppCapture(state: MixerUiState) {
+        if (state.appCaptureRunning) {
+            MixerForegroundService.stopProjection(this)
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            AppCaptureStateHolder.setError("App Capture requires Android 10 or newer. Use the built-in Web tab.")
+            return
+        }
+        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projectionLauncher.launch(mpm.createScreenCaptureIntent())
     }
 
     private fun checkAndRequestPermissions(forcePrompt: Boolean = false) {
@@ -246,6 +197,220 @@ class MainActivity : ComponentActivity() {
         }
         if (needed.isNotEmpty() && (forcePrompt || !micGranted)) {
             permissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    override fun onDestroy() {
+        webViewHolder.destroy()
+        super.onDestroy()
+    }
+}
+
+@Composable
+fun MixDeckAppContent(
+    state: MixerUiState,
+    webViewHolder: WebViewHolder = remember { WebViewHolder() },
+    enableWebView: Boolean = true,
+    onSelectTab: (DockTab) -> Unit,
+    onToggleEngine: () -> Unit,
+    onStartEngine: () -> Unit,
+    onStopAllPads: () -> Unit,
+    onUpdateChannel: (ChannelId, (ChannelState) -> ChannelState) -> Unit,
+    onOpenChannelFx: (ChannelId, FxTab) -> Unit,
+    onCloseChannelFx: () -> Unit,
+    onStartDenoiseLearn: (ChannelId) -> Unit,
+    onToggleMicMonitor: () -> Unit,
+    onSetMicMonitor: (Boolean) -> Unit,
+    onToggleAppCapture: () -> Unit,
+    onDismissCaptureError: () -> Unit,
+    onResetClips: () -> Unit,
+    onPickBgmFile: () -> Unit,
+    onToggleBgmPlay: () -> Unit,
+    onToggleBgmLoop: () -> Unit,
+    onSeekBgm: (Float) -> Unit,
+    onSelectPadBank: (Int) -> Unit,
+    onTogglePadEditMode: () -> Unit,
+    onSetShowKitManager: (Boolean) -> Unit,
+    onPadDown: (Int) -> Unit,
+    onPadUp: (Int) -> Unit,
+    onOpenPadEditor: (Int) -> Unit,
+    onClosePadEditor: () -> Unit,
+    onPickPadFile: (Int) -> Unit,
+    onUpdatePadMeta: (Int, String?, String?, Float?, PadPlayMode?, Int?) -> Unit,
+    onClearPad: (Int) -> Unit,
+    onDismissImportError: () -> Unit,
+    onSaveKit: (String) -> Unit,
+    onLoadKit: (String) -> Unit,
+    onDeleteKit: (String) -> Unit,
+    onRestoreStarterKit: () -> Unit,
+    onToggleEasyWebPlayer: () -> Unit,
+    onTriggerControlKey: (String) -> Unit,
+    onCycleControlKeyColor: (String) -> Unit,
+    onNavigateWeb: (String) -> Unit,
+    onToggleWebDesktopMode: () -> Unit,
+    onAddBookmark: (String, String) -> Unit,
+    onRemoveBookmark: (String) -> Unit,
+    onRequestMicPermission: () -> Unit,
+    onRefreshDevices: () -> Unit,
+    onSelectInput: (Int) -> Unit,
+    onSelectOutput: (Int) -> Unit,
+    onClearStatusNotice: () -> Unit
+) {
+    MixDeckTheme {
+        Scaffold(
+            containerColor = MixDeckColors.ConsoleGround,
+            topBar = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MixDeckColors.ChassisSurface)
+                        .statusBarsPadding()
+                ) {
+                    TopConsoleBar(
+                        telemetry = state.telemetry,
+                        onToggleEngine = onToggleEngine,
+                        onStopAll = onStopAllPads
+                    )
+                }
+            },
+            bottomBar = {
+                PersistentBottomDock(
+                    activeTab = state.activeTab,
+                    onSelectTab = onSelectTab
+                )
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                when (state.activeTab) {
+                    DockTab.MIXER -> MixerScreen(
+                        state = state,
+                        onUpdateChannel = onUpdateChannel,
+                        onOpenChannelFx = onOpenChannelFx,
+                        onToggleMicMonitor = onToggleMicMonitor,
+                        onToggleAppCapture = onToggleAppCapture,
+                        onResetClips = onResetClips,
+                        onPickBgmFile = onPickBgmFile,
+                        onToggleBgmPlay = onToggleBgmPlay,
+                        onToggleBgmLoop = onToggleBgmLoop,
+                        onSeekBgm = onSeekBgm
+                    )
+                    DockTab.PADS -> SamplePadsScreen(
+                        state = state,
+                        onSelectBank = onSelectPadBank,
+                        onToggleEditMode = onTogglePadEditMode,
+                        onOpenKitManager = { onSetShowKitManager(true) },
+                        onStopAll = onStopAllPads,
+                        onPadDown = onPadDown,
+                        onPadUp = onPadUp,
+                        onOpenPadEditor = onOpenPadEditor,
+                        onDismissImportError = onDismissImportError
+                    )
+                    DockTab.EASY -> EasyModeScreen(
+                        state = state,
+                        webViewHolder = webViewHolder,
+                        enableWebView = enableWebView,
+                        onUpdateChannel = onUpdateChannel,
+                        onOpenChannelFx = onOpenChannelFx,
+                        onToggleMicMonitor = onToggleMicMonitor,
+                        onToggleAppCapture = onToggleAppCapture,
+                        onToggleEasyWebPlayer = onToggleEasyWebPlayer,
+                        onNavigateWeb = onNavigateWeb,
+                        onTriggerControlKey = onTriggerControlKey,
+                        onCycleControlKeyColor = onCycleControlKeyColor,
+                        onPickBgmFile = onPickBgmFile,
+                        onToggleBgmPlay = onToggleBgmPlay,
+                        onPadDown = onPadDown,
+                        onPadUp = onPadUp,
+                        onResetClips = onResetClips
+                    )
+                    DockTab.WEB -> WebPlayerScreen(
+                        state = state,
+                        webViewHolder = webViewHolder,
+                        enableWebView = enableWebView,
+                        onNavigate = onNavigateWeb,
+                        onToggleDesktopMode = onToggleWebDesktopMode,
+                        onAddBookmark = onAddBookmark,
+                        onRemoveBookmark = onRemoveBookmark,
+                        onToggleAppCapture = onToggleAppCapture,
+                        onDismissCaptureError = onDismissCaptureError
+                    )
+                    DockTab.METER -> MeterSuiteScreen(
+                        state = state,
+                        onResetClips = onResetClips,
+                        onStartEngine = onStartEngine
+                    )
+                    DockTab.AUDIO -> AudioRoutingScreen(
+                        state = state,
+                        onRequestMicPermission = onRequestMicPermission,
+                        onToggleEngine = onToggleEngine,
+                        onToggleMicMonitor = onSetMicMonitor,
+                        onToggleAppCapture = onToggleAppCapture,
+                        onDismissCaptureError = onDismissCaptureError,
+                        onRefreshDevices = onRefreshDevices,
+                        onSelectInput = onSelectInput,
+                        onSelectOutput = onSelectOutput,
+                        onOpenKitManager = { onSetShowKitManager(true) }
+                    )
+                }
+
+                state.statusNotice?.let { msg ->
+                    Snackbar(
+                        modifier = Modifier.padding(12.dp),
+                        containerColor = MixDeckColors.StripSurface,
+                        contentColor = MixDeckColors.TextPrimary,
+                        action = {
+                            TextButton(onClick = onClearStatusNotice) {
+                                Text("OK", color = MixDeckColors.AccentAmber)
+                            }
+                        }
+                    ) {
+                        Text(msg)
+                    }
+                }
+            }
+
+            state.editingChannelFx?.let { (chId, initialTab) ->
+                val ch = state.channels[chId.index]
+                val meter = state.telemetry.channels.getOrElse(chId.index) { ChannelMeterData() }
+                ChannelFxSheet(
+                    channel = ch,
+                    meter = meter,
+                    denoiseLearnProgress = state.telemetry.denoiseLearnProgress,
+                    initialTab = initialTab,
+                    onDismiss = onCloseChannelFx,
+                    onStartDenoiseLearn = { onStartDenoiseLearn(chId) },
+                    onUpdate = { fn -> onUpdateChannel(chId, fn) }
+                )
+            }
+
+            state.editingPadIndex?.let { padIdx ->
+                val pad = state.pads[padIdx]
+                PadEditorSheet(
+                    pad = pad,
+                    onDismiss = onClosePadEditor,
+                    onPickFile = onPickPadFile,
+                    onUpdateMeta = { lbl, clr, vol, mode, choke ->
+                        onUpdatePadMeta(padIdx, lbl, clr, vol, mode, choke)
+                    },
+                    onClearPad = { onClearPad(padIdx) }
+                )
+            }
+
+            if (state.showKitManager) {
+                KitManagerDialog(
+                    activeKitName = state.activeKitName,
+                    savedKits = state.savedKits,
+                    onDismiss = { onSetShowKitManager(false) },
+                    onSaveKit = onSaveKit,
+                    onLoadKit = onLoadKit,
+                    onDeleteKit = onDeleteKit,
+                    onRestoreStarter = onRestoreStarterKit
+                )
+            }
         }
     }
 }

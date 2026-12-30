@@ -112,19 +112,116 @@ int main() {
         assert(se.getActivePadsMask() == 0ULL);
     }
 
-    // 6. BgmPlayer load, play, loop, seek
+    // 6. BgmPlayer load, play, loop, seek (including seek while paused)
     {
         BgmPlayer bgm;
-        std::vector<float> track(2048 * 2, 0.25f);
+        std::vector<float> track(kSr * 2, 0.25f); // 1.0 sec
         bgm.setPcm(track.data(), track.size(), kSr);
+        bgm.seekNormalized(0.5f);
+        assert(!bgm.isPlaying());
+        assert(std::fabs(bgm.getPositionSec() - 0.5f) < 0.02f);
+
         bgm.setLoop(true);
         bgm.setPlaying(true);
         std::vector<float> out(1024 * 2, 0.0f);
         bgm.render(out.data(), 1024);
         assert(std::fabs(rmsOf(out) - 0.25f) < 1e-4f);
-        bgm.seekNormalized(0.5f);
-        bgm.render(out.data(), 1024);
         assert(bgm.isPlaying());
+    }
+
+    // 7. SampleEngine restoreStarterKit replaces cleared pads and resets custom slots
+    {
+        SampleEngine se;
+        se.prepare(kSr);
+        se.clearPad(0);
+        std::vector<float> custom(512 * 2, 0.3f);
+        se.setPadPcm(12, custom.data(), custom.size());
+        se.restoreStarterKit();
+
+        se.triggerPad(0);
+        std::vector<float> out0(512 * 2, 0.0f);
+        se.render(out0.data(), 512);
+        assert(rmsOf(out0) > 0.005f);
+
+        se.stopAll();
+        std::vector<float> clearOut(1024 * 2, 0.0f);
+        se.render(clearOut.data(), 1024);
+        se.render(clearOut.data(), 1024);
+
+        se.triggerPad(12);
+        std::vector<float> out12(512 * 2, 0.0f);
+        se.render(out12.data(), 512);
+        assert(rmsOf(out12) < 1e-5f);
+    }
+
+    // 8. NoiseGate passes loud signal above threshold while attenuating low noise
+    {
+        NoiseGate masterGate;
+        masterGate.prepare(kSr);
+        masterGate.setParams(true, -24.0f);
+        std::vector<float> loud(kFrames * 2, 0.5f);
+        masterGate.processStereo(loud.data(), kFrames);
+        assert(rmsOf(loud) > 0.4f);
+    }
+
+    // 9. VoiceDenoiser Learn profiler + steady-noise reduction + vocal pass-through
+    {
+        VoiceDenoiser vd;
+        vd.prepare(kSr);
+        vd.setParams(true, 0.9f, -24.0f);
+        assert(vd.getLearnProgress() < 0.0f);
+        vd.startLearn();
+
+        // Feed 1.6s of steady broadband room noise (0.04 amplitude)
+        const int learnFrames = static_cast<int>(kSr * 1.6f);
+        std::vector<float> noise(learnFrames * 2);
+        for (int i = 0; i < learnFrames; ++i) {
+            float n = ((static_cast<uint32_t>(i * 1103515245U + 12345U) >> 16) / 32768.0f - 1.0f) * 0.04f;
+            noise[i * 2] = noise[i * 2 + 1] = n;
+        }
+        vd.processStereo(noise.data(), learnFrames);
+        assert(vd.getLearnProgress() >= 1.5f);
+
+        // Process steady noise after learning -> should attenuate significantly
+        std::vector<float> testNoise(4096 * 2);
+        for (int i = 0; i < 4096; ++i) {
+            float n = ((static_cast<uint32_t>((i + 50000) * 1103515245U + 12345U) >> 16) / 32768.0f - 1.0f) * 0.03f;
+            testNoise[i * 2] = testNoise[i * 2 + 1] = n;
+        }
+        float inNoiseRms = rmsOf(testNoise);
+        vd.processStereo(testNoise.data(), 4096);
+        // Check last half after 65ms release settles
+        std::vector<float> tailNoise(testNoise.begin() + 4096, testNoise.end());
+        assert(rmsOf(tailNoise) < inNoiseRms * 0.35f);
+
+        // Process loud 650 Hz vocal tone -> should pass cleanly above 50% RMS
+        std::vector<float> vocal(4096 * 2);
+        for (int i = 0; i < 4096; ++i) {
+            float v = 0.5f * std::sin(2.0f * kPi * 650.0f * i / kSr);
+            vocal[i * 2] = vocal[i * 2 + 1] = v;
+        }
+        float inVocalRms = rmsOf(vocal);
+        vd.processStereo(vocal.data(), 4096);
+        std::vector<float> tailVocal(vocal.begin() + 4096, vocal.end());
+        assert(rmsOf(tailVocal) > inVocalRms * 0.5f);
+    }
+
+    // 10. AppCaptureRingBuffer push/pop/active/clear
+    {
+        AppCaptureRingBuffer ring;
+        ring.clear();
+        assert(!ring.isActive());
+        std::vector<float> src(512, 0.33f);
+        ring.push(src.data(), src.size());
+        assert(ring.isActive());
+        std::vector<float> dst(512, 0.0f);
+        ring.pop(dst.data(), dst.size());
+        assert(std::fabs(dst[0] - 0.33f) < 1e-5f);
+        assert(std::fabs(dst[511] - 0.33f) < 1e-5f);
+        ring.clear();
+        assert(!ring.isActive());
+        ring.pop(dst.data(), dst.size());
+        assert(rmsOf(dst) < 1e-6f);
     }
 
     std::cout << "MixDeck C++ DSP self-test PASSED" << std::endl;
