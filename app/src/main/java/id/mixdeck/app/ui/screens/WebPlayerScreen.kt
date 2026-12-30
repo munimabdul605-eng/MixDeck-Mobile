@@ -46,9 +46,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +67,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -237,6 +240,9 @@ fun WebPlayerScreen(
                     }
                 }
             } else {
+                CompositionLocalProvider(
+                    LocalMinimumInteractiveComponentSize provides if (isShortLandscape) Dp.Unspecified else 48.dp
+                ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -315,6 +321,7 @@ fun WebPlayerScreen(
                         minHeight = if (isShortLandscape) 34.dp else 40.dp,
                         modifier = Modifier.testTag("btn_web_capture")
                     )
+                }
                 }
             }
         }
@@ -485,6 +492,9 @@ fun ExternalRemoteCluster(
     val iconBtnSize = if (compact) 34.dp else 44.dp
     val chipHeight = if (compact) 32.dp else 40.dp
 
+    CompositionLocalProvider(
+        LocalMinimumInteractiveComponentSize provides if (compact) Dp.Unspecified else 48.dp
+    ) {
     Surface(
         onClick = { onSendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) },
         color = MixDeckColors.ChassisSurface,
@@ -580,6 +590,7 @@ fun ExternalRemoteCluster(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -590,6 +601,7 @@ private fun BookmarkChip(
     onClick: () -> Unit,
     onRemove: () -> Unit
 ) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
     Surface(
         onClick = onClick,
         color = if (selected) MixDeckColors.AccentAmber else MixDeckColors.StripSurface,
@@ -620,6 +632,7 @@ private fun BookmarkChip(
                 }
             }
         }
+    }
     }
 }
 

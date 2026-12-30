@@ -4,13 +4,18 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -18,17 +23,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,8 +47,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import id.mixdeck.app.model.ChannelId
 import id.mixdeck.app.model.ChannelMeterData
 import id.mixdeck.app.model.ChannelState
@@ -56,7 +63,6 @@ import id.mixdeck.app.ui.theme.MixDeckColors
 import id.mixdeck.app.ui.theme.TabularReadoutStyle
 import kotlin.math.exp
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChannelFxSheet(
     channel: ChannelState,
@@ -66,24 +72,41 @@ fun ChannelFxSheet(
     onStartDenoiseLearn: () -> Unit,
     onUpdate: ((ChannelState) -> ChannelState) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var activeTab by remember(channel.id, initialTab) { mutableStateOf(initialTab) }
     val cfg = LocalConfiguration.current
     val isShortLandscape = cfg.screenHeightDp < 500
 
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MixDeckColors.ChassisSurface,
-        contentColor = MixDeckColors.TextPrimary
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isShortLandscape) 8.dp else 12.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .clickable(onClick = onDismiss)
+            )
+            Surface(
+                color = MixDeckColors.ChassisSurface,
+                contentColor = MixDeckColors.TextPrimary,
+                border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = (cfg.screenHeightDp * 0.90f).dp)
+            ) {
+                CompositionLocalProvider(
+                    LocalMinimumInteractiveComponentSize provides if (isShortLandscape) Dp.Unspecified else 48.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = if (isShortLandscape) 10.dp else 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isShortLandscape) 8.dp else 12.dp)
+                    ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -136,6 +159,9 @@ fun ChannelFxSheet(
                     FxTab.EQ -> EqTabContent(channel, isShortLandscape, onUpdate)
                     FxTab.DYN -> DynamicsTabContent(channel, meter, onStartDenoiseLearn, onUpdate)
                     FxTab.FX -> TimeFxTabContent(channel, onUpdate)
+                }
+            }
+                    }
                 }
             }
         }

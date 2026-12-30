@@ -27,11 +27,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -210,7 +212,10 @@ private fun BgmTransportBar(
             .fillMaxWidth()
             .testTag("bgm_transport_bar")
     ) {
-        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = if (isShortLandscape) 4.dp else 6.dp)) {
+        CompositionLocalProvider(
+            LocalMinimumInteractiveComponentSize provides if (isShortLandscape) Dp.Unspecified else 48.dp
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = if (isShortLandscape) 4.dp else 6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -343,6 +348,7 @@ private fun BgmTransportBar(
                 )
             }
         }
+        }
     }
 }
 
@@ -375,6 +381,7 @@ private fun ChannelStripCard(
         shape = RoundedCornerShape(10.dp),
         modifier = cardMod.testTag("strip_${channel.id.name}")
     ) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -618,6 +625,7 @@ private fun ChannelStripCard(
                     softWrap = false
                 )
             }
+        }
         }
     }
 }

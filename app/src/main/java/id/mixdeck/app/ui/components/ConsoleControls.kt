@@ -34,11 +34,13 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,7 +82,7 @@ fun TopConsoleBar(
 
     val barPadV = if (isShortLandscape) 3.dp else 6.dp
     val barPadH = if (isCompactPhone) 8.dp else 12.dp
-    val btnHeight = if (isShortLandscape) 38.dp else 44.dp
+    val btnHeight = if (isShortLandscape) 36.dp else 44.dp
     val btnPadH = if (isCompactPhone) 8.dp else 10.dp
 
     Surface(
@@ -145,66 +147,70 @@ fun TopConsoleBar(
                 }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            CompositionLocalProvider(
+                LocalMinimumInteractiveComponentSize provides if (isShortLandscape) Dp.Unspecified else 48.dp
             ) {
-                Button(
-                    onClick = onToggleEngine,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (telemetry.isRunning) MixDeckColors.MeterGreen else MixDeckColors.StripSurface,
-                        contentColor = if (telemetry.isRunning) MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (telemetry.isRunning) MixDeckColors.MeterGreen else MixDeckColors.ControlBorder
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = btnPadH, vertical = 0.dp),
-                    modifier = Modifier
-                        .height(btnHeight)
-                        .testTag("btn_engine_toggle")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PowerSettingsNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (telemetry.isRunning) "LIVE" else "START",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+                    Button(
+                        onClick = onToggleEngine,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (telemetry.isRunning) MixDeckColors.MeterGreen else MixDeckColors.StripSurface,
+                            contentColor = if (telemetry.isRunning) MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (telemetry.isRunning) MixDeckColors.MeterGreen else MixDeckColors.ControlBorder
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = btnPadH, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(btnHeight)
+                            .testTag("btn_engine_toggle")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PowerSettingsNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (telemetry.isRunning) "LIVE" else "START",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
 
-                Button(
-                    onClick = onStopAll,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MixDeckColors.MuteRed,
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = btnPadH, vertical = 0.dp),
-                    modifier = Modifier
-                        .height(btnHeight)
-                        .testTag("btn_stop_all")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Stop,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(3.dp))
-                    Text(
-                        text = if (isCompactPhone) "STOP" else "STOP ALL",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    Button(
+                        onClick = onStopAll,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MixDeckColors.MuteRed,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = btnPadH, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(btnHeight)
+                            .testTag("btn_stop_all")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = if (isCompactPhone) "STOP" else "STOP ALL",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -347,26 +353,30 @@ fun TactileToggleButton(
     modifier: Modifier = Modifier,
     minHeight: Dp = 44.dp
 ) {
-    Surface(
-        onClick = onClick,
-        color = if (active) activeBg else MixDeckColors.ChassisSurface,
-        contentColor = if (active) activeFg else MixDeckColors.TextPrimary,
-        border = BorderStroke(1.dp, if (active) activeBg else MixDeckColors.ControlBorder),
-        shape = RoundedCornerShape(6.dp),
-        modifier = modifier.defaultMinSize(minWidth = 44.dp, minHeight = minHeight)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+            onClick = onClick,
+            color = if (active) activeBg else MixDeckColors.ChassisSurface,
+            contentColor = if (active) activeFg else MixDeckColors.TextPrimary,
+            border = BorderStroke(1.dp, if (active) activeBg else MixDeckColors.ControlBorder),
+            shape = RoundedCornerShape(6.dp),
+            modifier = modifier
+                .defaultMinSize(minWidth = 44.dp, minHeight = minHeight)
+                .height(minHeight)
         ) {
-            Text(
-                text = label,
-                fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = label,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

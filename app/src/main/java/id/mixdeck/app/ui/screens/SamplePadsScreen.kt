@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -37,18 +38,17 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,8 +62,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import id.mixdeck.app.model.ImportStatus
 import id.mixdeck.app.model.MixerUiState
 import id.mixdeck.app.model.PadColorPreset
@@ -105,6 +108,7 @@ fun SamplePadsScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Left control rail preserves full vertical height for 4x4 pad grid
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
             Column(
                 modifier = Modifier
                     .width(126.dp)
@@ -203,6 +207,7 @@ fun SamplePadsScreen(
                     Spacer(Modifier.width(4.dp))
                     Text("Stop All", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
+            }
             }
 
             Column(
@@ -563,7 +568,6 @@ fun SamplePadTile(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PadEditorSheet(
     pad: PadState,
@@ -572,23 +576,38 @@ fun PadEditorSheet(
     onUpdateMeta: (label: String?, colorId: String?, volume: Float?, mode: PadPlayMode?, chokeGroup: Int?) -> Unit,
     onClearPad: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val cfg = LocalConfiguration.current
     var labelText by remember(pad.index, pad.label) { mutableStateOf(pad.label) }
 
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MixDeckColors.ChassisSurface,
-        contentColor = MixDeckColors.TextPrimary
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .clickable(onClick = onDismiss)
+            )
+            Surface(
+                color = MixDeckColors.ChassisSurface,
+                contentColor = MixDeckColors.TextPrimary,
+                border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = (cfg.screenHeightDp * 0.90f).dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -719,6 +738,8 @@ fun PadEditorSheet(
                         onClick = { onUpdateMeta(null, null, null, null, grp) },
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
                 }
             }
         }

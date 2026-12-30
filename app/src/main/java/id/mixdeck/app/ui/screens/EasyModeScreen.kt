@@ -32,9 +32,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +46,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.mixdeck.app.model.ChannelId
@@ -211,7 +214,7 @@ fun EasyModeScreen(
             )
         }
     } else {
-        val channelRowHeight = if (isCompactHeight) 250.dp else 285.dp
+        val channelRowHeight = if (isCompactHeight) 275.dp else 310.dp
         val centerAreaHeight = if (state.easyShowWebPlayer) 210.dp else if (isCompactHeight) 140.dp else 160.dp
 
         Column(
@@ -354,6 +357,7 @@ private fun EasyCompactChannel(
         shape = RoundedCornerShape(10.dp),
         modifier = modifier
     ) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -415,6 +419,7 @@ private fun EasyCompactChannel(
                 softWrap = false
             )
         }
+        }
     }
 }
 
@@ -440,6 +445,9 @@ private fun EasyCenterDeck(
         shape = RoundedCornerShape(10.dp),
         modifier = modifier
     ) {
+        CompositionLocalProvider(
+            LocalMinimumInteractiveComponentSize provides if (landscape) Dp.Unspecified else 48.dp
+        ) {
         Column(
             modifier = Modifier.padding(if (landscape) 7.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(if (landscape) 6.dp else 8.dp)
@@ -669,6 +677,7 @@ private fun EasyCenterDeck(
                     }
                 }
             }
+        }
         }
     }
 }
