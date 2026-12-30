@@ -488,7 +488,7 @@ fun VerticalFaderAndMeter(
             .clip(RoundedCornerShape(8.dp))
             .background(MixDeckColors.ConsoleGround)
             .border(1.dp, MixDeckColors.WellBorder, RoundedCornerShape(8.dp))
-            .padding(horizontal = 6.dp, vertical = 8.dp),
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {

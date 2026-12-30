@@ -215,7 +215,7 @@ fun EasyModeScreen(
             )
         }
     } else {
-        val channelRowHeight = if (isCompactHeight) 260.dp else 310.dp
+        val channelRowHeight = if (isCompactHeight) 280.dp else 318.dp
         val centerAreaHeight = if (state.easyShowWebPlayer) 210.dp else if (isCompactHeight) 140.dp else 160.dp
 
         Column(
