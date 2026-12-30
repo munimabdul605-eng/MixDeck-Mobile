@@ -399,6 +399,7 @@ fun MixDeckAppContent(
                     }
                 }
             }
+            }
 
             state.editingChannelFx?.let { (chId, initialTab) ->
                 val ch = state.channels[chId.index]
@@ -437,7 +438,6 @@ fun MixDeckAppContent(
                     onRestoreStarter = onRestoreStarterKit
                 )
             }
-        }
         }
     }
 }

@@ -3,12 +3,15 @@ package id.mixdeck.app
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import id.mixdeck.app.model.ChannelId
@@ -133,17 +136,17 @@ class MixDeckUiLayoutTest {
         // Click Channel header -> open ChannelFxSheet -> verify Input, EQ, Dyn (Denoise Learn), FX -> close
         composeRule.onNodeWithTag("strip_header_MIC").performClick()
         composeRule.onNodeWithTag("fx_tab_DYN").performClick()
-        composeRule.onNodeWithTag("btn_denoise_learn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("btn_denoise_learn").assertDisplayedWithDebug("btn_denoise_learn").performClick()
         assertTrue(getEvents().contains("learn_MIC"))
         composeRule.onNodeWithTag("fx_tab_EQ").performClick()
         composeRule.onNodeWithTag("fx_tab_FX").performClick()
-        composeRule.onNodeWithText("Insert Reverb").assertIsDisplayed()
+        composeRule.onNodeWithText("Insert Reverb").assertDisplayedWithDebug("Insert Reverb")
         composeRule.onNodeWithTag("fx_tab_INPUT").performClick()
         // Close sheet via content description
         composeRule.runOnIdle {
             assertTrue(getState().editingChannelFx?.first == ChannelId.MIC)
         }
-        composeRule.onNodeWithText("Microphone DSP").assertIsDisplayed()
+        composeRule.onNodeWithText("Microphone DSP").assertDisplayedWithDebug("Microphone DSP")
         composeRule.onNodeWithContentDescriptionCompat("Close DSP sheet")
 
         // 2. Sample Pads Screen checks (16 pads in viewport)
@@ -163,7 +166,7 @@ class MixDeckUiLayoutTest {
         }
         composeRule.onNodeWithTag("btn_pad_edit").performClick()
         composeRule.onNodeWithTag("pad_0").performClick()
-        composeRule.onNodeWithText("Pad 1 Settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Pad 1 Settings").assertDisplayedWithDebug("Pad 1 Settings")
         composeRule.onNodeWithContentDescriptionCompat("Close pad editor")
 
         // 3. Easy Mode checks (Control Keys + Faders + BGM Title + Quick Pads + Web switch)
@@ -212,6 +215,21 @@ class MixDeckUiLayoutTest {
         composeRule.onNodeWithText("Oboe Audio Engine").assertIsDisplayed()
         composeRule.onNodeWithTag("card_app_capture").assertIsDisplayed()
         composeRule.onNodeWithTag("usb_empty_notice").assertIsDisplayed()
+    }
+
+    private fun SemanticsNodeInteraction.assertDisplayedWithDebug(label: String): SemanticsNodeInteraction {
+        try {
+            return assertIsDisplayed()
+        } catch (e: AssertionError) {
+            val node = runCatching { fetchSemanticsNode() }.getOrNull()
+            val detail = if (node != null) {
+                "boundsInRoot=${node.boundsInRoot}, boundsInWindow=${node.boundsInWindow}, posInRoot=${node.positionInRoot}, size=${node.size}"
+            } else {
+                "node not found"
+            }
+            val tree = runCatching { composeRule.onRoot().printToString(maxDepth = 12) }.getOrDefault("<no tree>")
+            throw AssertionError("$label not displayed ($detail)\n$tree", e)
+        }
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onNodeWithContentDescriptionCompat(desc: String) {
