@@ -139,6 +139,7 @@ private:
 
     std::atomic<int32_t> sampleRate_{48000};
     std::atomic<int32_t> framesPerBurst_{192};
+    std::atomic<int32_t> inFramesPerBurst_{192};
     std::atomic<int32_t> bufferSizeFrames_{0};
     std::atomic<int32_t> bufferCapacityFrames_{0};
     std::atomic<int32_t> inputBufferFrames_{0};
@@ -150,6 +151,8 @@ private:
     std::atomic<int32_t> sharingModeCode_{1};
     std::atomic<int32_t> inputPrimeCallbacksLeft_{0};
     int32_t latencyPollCounter_ = 0;
+    float lastMicSample_ = 0.0f;
+    bool needMicSplice_ = false;
     float paramSmoothCoeff_ = 0.996f;
     float smMasterGain_ = 1.0f;
     int lastPreparedSampleRate_ = 0;

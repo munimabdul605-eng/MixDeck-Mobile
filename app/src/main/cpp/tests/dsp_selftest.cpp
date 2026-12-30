@@ -436,7 +436,8 @@ int main() {
         assert(computeTargetBufferFrames(192, 1024, 0, false) == 384);
         assert(computeTargetBufferFrames(480, 2048, 0, false) == 480);
         assert(computeTargetBufferFrames(960, 3840, 0, false) == 960);
-        // Auto (0) on Bluetooth -> 2x on high burst (not 4x), 3x on small burst
+        // Auto (0) on Bluetooth -> 3x on <960 bursts (e.g. 480 -> 1440), 2x on >=960 bursts
+        assert(computeTargetBufferFrames(480, 3840, 0, true) == 1440);
         assert(computeTargetBufferFrames(960, 3840, 0, true) == 1920);
         assert(computeTargetBufferFrames(192, 1920, 0, true) == 576);
         // Explicit profiles 1..4 & clamping to [burst, cap]
@@ -456,6 +457,23 @@ int main() {
         largeRing.pop(popOut.data(), popOut.size());
         assert(std::fabs(popOut[0] - 0.88f) < 1e-5f);
         assert(std::fabs(popOut[2047] - 0.88f) < 1e-5f);
+    }
+
+    // 20. applyMicContinuity smooths partial reads & post-drain splices without hard clicks
+    {
+        float lastSample = 0.0f;
+        std::vector<float> partial(128, 0.0f);
+        for (int i = 0; i < 64; ++i) partial[i] = 0.8f;
+        applyMicContinuity(partial.data(), 128, 64, false, lastSample);
+        assert(std::fabs(partial[64] - partial[63]) < 0.12f);
+        assert(std::fabs(partial[127]) < 0.01f);
+
+        lastSample = 0.8f;
+        std::vector<float> spliced(64, -0.8f);
+        applyMicContinuity(spliced.data(), 64, 64, true, lastSample);
+        assert(std::fabs(spliced[0] - 0.8f) < 0.10f);
+        assert(std::fabs(spliced[31] - (-0.8f)) < 1e-4f);
+        assert(std::fabs(lastSample - (-0.8f)) < 1e-4f);
     }
 
     std::cout << "MixDeck C++ DSP self-test PASSED" << std::endl;

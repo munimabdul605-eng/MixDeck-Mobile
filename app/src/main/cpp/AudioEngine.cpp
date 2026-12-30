@@ -131,13 +131,6 @@ void AudioEngine::applyBufferProfileLocked() {
                 (static_cast<float>(actualOutBuf) / static_cast<float>(sr)) * 1000.0f);
         }
     }
-    if (inStream_) {
-        int32_t inBurst = std::max(32, inStream_->getFramesPerBurst());
-        int32_t inCap = std::max(inBurst, inStream_->getBufferCapacityInFrames());
-        int32_t inTarget = std::min(inCap, std::max(inBurst * 2, 128));
-        inStream_->setBufferSizeInFrames(inTarget);
-        inputBufferFrames_.store(std::max(0, inStream_->getBufferSizeInFrames()));
-    }
 }
 
 bool AudioEngine::openStreamsLocked() {
@@ -149,12 +142,12 @@ bool AudioEngine::openStreamsLocked() {
         outBuilder.setDirection(oboe::Direction::Output)
             ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
             ->setSharingMode(sharing)
-            ->setUsage(oboe::Usage::Game)
+            ->setUsage(btMode ? oboe::Usage::Media : oboe::Usage::Game)
             ->setFormat(oboe::AudioFormat::Float)
             ->setFormatConversionAllowed(true)
             ->setChannelCount(oboe::ChannelCount::Stereo)
             ->setChannelConversionAllowed(true)
-            ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Fastest)
+            ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
             ->setDataCallback(this)
             ->setErrorCallback(this);
         if (outId > 0) outBuilder.setDeviceId(outId);
@@ -185,6 +178,8 @@ bool AudioEngine::openStreamsLocked() {
 
     inputPrimeCallbacksLeft_.store(6);
     latencyPollCounter_ = 0;
+    lastMicSample_ = 0.0f;
+    needMicSplice_ = false;
 
     if (micPermissionGranted_.load()) {
         const int32_t inId = inputDeviceId_.load();
@@ -198,16 +193,16 @@ bool AudioEngine::openStreamsLocked() {
                 ->setChannelCount(oboe::ChannelCount::Mono)
                 ->setChannelConversionAllowed(true)
                 ->setSampleRate(actualSr)
-                ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Fastest)
+                ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
                 ->setInputPreset(preset);
             if (inId > 0) inBuilder.setDeviceId(inId);
             return inBuilder.openStream(inStream_);
         };
 
-        oboe::Result inRes = openInputWith(oboe::InputPreset::Unprocessed, oboe::SharingMode::Exclusive);
+        oboe::Result inRes = openInputWith(oboe::InputPreset::VoicePerformance, oboe::SharingMode::Exclusive);
         if (inRes != oboe::Result::OK || !inStream_) {
             inStream_.reset();
-            inRes = openInputWith(oboe::InputPreset::VoicePerformance, oboe::SharingMode::Exclusive);
+            inRes = openInputWith(oboe::InputPreset::Unprocessed, oboe::SharingMode::Exclusive);
         }
         if (inRes != oboe::Result::OK || !inStream_) {
             inStream_.reset();
@@ -215,19 +210,21 @@ bool AudioEngine::openStreamsLocked() {
         }
         if (inRes != oboe::Result::OK || !inStream_) {
             inStream_.reset();
+            inFramesPerBurst_.store(192);
             inputBufferFrames_.store(0);
             inputLatencyMs_.store(0.0f);
         } else {
             int32_t inBurst = std::max(32, inStream_->getFramesPerBurst());
             int32_t inCap = std::max(inBurst, inStream_->getBufferCapacityInFrames());
-            int32_t inTarget = std::min(inCap, std::max(inBurst * 2, 128));
-            inStream_->setBufferSizeInFrames(inTarget);
-            int32_t actualInBuf = std::max(0, inStream_->getBufferSizeInFrames());
-            inputBufferFrames_.store(actualInBuf);
+            // Keep full capacity on input so large output callbacks (Bluetooth/USB) never overrun mic ring.
+            inStream_->setBufferSizeInFrames(inCap);
+            inFramesPerBurst_.store(inBurst);
+            inputBufferFrames_.store(std::max(0, inStream_->getBufferSizeInFrames()));
             inputLatencyMs_.store(
-                (static_cast<float>(actualInBuf) / static_cast<float>(actualSr)) * 1000.0f);
+                (static_cast<float>(inBurst * 2) / static_cast<float>(actualSr)) * 1000.0f);
         }
     } else {
+        inFramesPerBurst_.store(192);
         inputBufferFrames_.store(0);
         inputLatencyMs_.store(0.0f);
     }
@@ -266,6 +263,8 @@ void AudioEngine::closeStreamsLocked() {
     for (auto& ch : channels_) {
         ch.meter.reset();
     }
+    lastMicSample_ = 0.0f;
+    needMicSplice_ = false;
 }
 
 void AudioEngine::onErrorAfterClose(oboe::AudioStream* oboeStream, oboe::Result error) {
@@ -313,27 +312,38 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
     // 1. Capture Microphone (Channel 0) and drain excess stale backlog if accumulated
     std::fill(micMonoBuf_.begin(), micMonoBuf_.begin() + numFrames, 0.0f);
     if (inStream_ && micPermissionGranted_.load()) {
+        const int32_t inBurst = std::max(32, inFramesPerBurst_.load(std::memory_order_relaxed));
+        const int32_t cushion = std::max(inBurst, std::min(numFrames / 2, 256));
         auto avail = inStream_->getAvailableFrames();
-        int32_t primeLeft = inputPrimeCallbacksLeft_.load(std::memory_order_relaxed);
-        bool priming = false;
-        if (primeLeft > 0) {
-            inputPrimeCallbacksLeft_.store(primeLeft - 1, std::memory_order_relaxed);
-            priming = true;
-        }
-        const int32_t maxSlack = priming ? 0 : std::min(numFrames / 2, 192);
-        if (avail && avail.value() > numFrames + maxSlack) {
-            int32_t excess = avail.value() - numFrames;
-            int drains = 0;
-            while (excess > 0 && drains < 8) {
-                int32_t chunk = std::min(excess, kMaxChunkFrames);
-                auto d = inStream_->read(micDrainBuf_.data(), chunk, 0);
-                if (!d || d.value() <= 0) break;
-                excess -= d.value();
-                ++drains;
+        bool didDrain = false;
+        if (avail && avail.value() > 0) {
+            int32_t primeLeft = inputPrimeCallbacksLeft_.load(std::memory_order_relaxed);
+            bool priming = false;
+            if (primeLeft > 0) {
+                inputPrimeCallbacksLeft_.store(primeLeft - 1, std::memory_order_relaxed);
+                priming = true;
+            }
+            const int32_t trigger = priming
+                ? (numFrames + cushion)
+                : (numFrames + cushion + std::max(numFrames, inBurst * 2));
+            if (avail.value() > trigger) {
+                int32_t excess = avail.value() - (numFrames + cushion);
+                int drains = 0;
+                while (excess > 0 && drains < 8) {
+                    int32_t chunk = std::min(excess, kMaxChunkFrames);
+                    auto d = inStream_->read(micDrainBuf_.data(), chunk, 0);
+                    if (!d || d.value() <= 0) break;
+                    excess -= d.value();
+                    didDrain = true;
+                    ++drains;
+                }
             }
         }
         auto res = inStream_->read(micMonoBuf_.data(), numFrames, 0);
-        (void)res;
+        int32_t framesRead = (res && res.value() > 0) ? std::min(res.value(), numFrames) : 0;
+        applyMicContinuity(
+            micMonoBuf_.data(), numFrames, framesRead, didDrain || needMicSplice_, lastMicSample_);
+        needMicSplice_ = (framesRead < numFrames);
     }
     for (int32_t i = 0; i < numFrames; ++i) {
         float s = sanitizeSample(micMonoBuf_[i]);

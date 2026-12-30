@@ -44,13 +44,41 @@ inline int32_t computeTargetBufferFrames(
         case 4: desired = safeBurst * 4; break;    // Safe 4x
         default:                                   // Auto (0)
             if (btMode) {
-                desired = (safeBurst >= 480) ? (safeBurst * 2) : std::max(safeBurst * 3, 512);
+                desired = (safeBurst >= 960) ? (safeBurst * 2) : std::max(safeBurst * 3, 512);
             } else {
                 desired = (safeBurst >= 256) ? safeBurst : std::max(safeBurst * 2, 128);
             }
             break;
     }
     return std::max(safeBurst, std::min(safeCap, desired));
+}
+
+inline void applyMicContinuity(
+    float* buf,
+    int32_t numFrames,
+    int32_t framesRead,
+    bool spliceFromPrev,
+    float& lastSample) {
+    if (!buf || numFrames <= 0) return;
+    int32_t valid = std::max(0, std::min(framesRead, numFrames));
+    for (int32_t i = 0; i < valid; ++i) {
+        buf[i] = sanitizeSample(buf[i]);
+    }
+    if (spliceFromPrev && valid > 0) {
+        int32_t fade = std::min(valid, 32);
+        for (int32_t i = 0; i < fade; ++i) {
+            float t = static_cast<float>(i + 1) / static_cast<float>(fade);
+            buf[i] = lastSample * (1.0f - t) + buf[i] * t;
+        }
+    }
+    if (valid < numFrames) {
+        float hold = (valid > 0) ? buf[valid - 1] : lastSample;
+        for (int32_t i = valid; i < numFrames; ++i) {
+            hold *= 0.90f;
+            buf[i] = hold;
+        }
+    }
+    lastSample = sanitizeSample(buf[numFrames - 1]);
 }
 
 /**

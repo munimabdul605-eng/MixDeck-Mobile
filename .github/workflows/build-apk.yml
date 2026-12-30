@@ -135,9 +135,8 @@ jobs:
           MixDeck Mobile ${TAG}
 
           Pembaruan:
-          - Optimasi latensi rendah Oboe untuk soundcard USB OTG dan headset kabel (Usage::Game untuk bypass efek sistem seperti Dolby/SoundAlive, konversi format/channel hardware otomatis, serta pengurasan backlog mic dan App Capture yang lebih ketat).
-          - Tambahan kontrol Buffer Size live (Auto / 1x / 2x / 3x / 4x) dan diagnostik jalur audio nyata (AAudio/OpenSL, Exclusive/Shared, LowLat, buffer frames, dan latensi in/out).
-          - Peningkatan responsivitas slider/UI Android & Web Studio (sample rate native, BufferTrackDeck di RAM, serta isolasi layout meter).
+          - Perbaikan suara mic kresek/putus-putus saat output Bluetooth atau USB OTG: kapasitas ring input penuh tanpa overrun, bantalan drain aman + crossfade/decay bebas klik, resampler Medium, prioritas VoicePerformance, serta Usage::Media & Auto 3x burst di Bluetooth.
+          - Mempertahankan seluruh optimasi latensi rendah USB OTG & headset kabel v1.2.1, kontrol Buffer Size live (Auto / 1x / 2x / 3x / 4x), dan diagnostik jalur audio nyata.
 
           SHA256: ${SHA}
           EOF
