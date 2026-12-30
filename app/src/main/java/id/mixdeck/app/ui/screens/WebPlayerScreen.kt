@@ -499,13 +499,14 @@ fun EmbeddedWebPlayer(
                     existing
                 } else {
                     WebView(ctx).apply {
+                        val selfWebView = this
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
                         CookieManager.getInstance().apply {
                             setAcceptCookie(true)
-                            setAcceptThirdPartyCookies(this@apply, true)
+                            setAcceptThirdPartyCookies(selfWebView, true)
                         }
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
