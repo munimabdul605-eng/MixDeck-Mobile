@@ -96,6 +96,7 @@ fun TopConsoleBar(
             .fillMaxWidth()
             .testTag("top_bar")
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -264,6 +265,13 @@ fun TopConsoleBar(
                 }
             }
         }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(MixDeckColors.ControlBorder)
+        )
+        }
     }
 }
 
@@ -274,118 +282,107 @@ fun PersistentBottomDock(
 ) {
     val cfg = LocalConfiguration.current
     val isShortLandscape = cfg.screenHeightDp < 500
-    val dockHeight = if (isShortLandscape) 44.dp else 58.dp
+    val dockHeight = if (isShortLandscape) 42.dp else 54.dp
 
     Surface(
         color = MixDeckColors.ChassisSurface,
-        border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .testTag("bottom_dock")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(dockHeight)
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            DockTab.entries.forEach { tab ->
-                val selected = tab == activeTab
-                val icon = when (tab) {
-                    DockTab.MIXER -> Icons.Rounded.GraphicEq
-                    DockTab.PADS -> Icons.Rounded.GridView
-                    DockTab.EASY -> Icons.Rounded.Dashboard
-                    DockTab.WEB -> Icons.Rounded.Public
-                    DockTab.METER -> Icons.Rounded.Speed
-                    DockTab.AUDIO -> Icons.Rounded.SettingsInputComponent
-                }
-                val fg = if (selected) MixDeckColors.AccentAmber else MixDeckColors.TextSecondary
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(MixDeckColors.ControlBorder)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(dockHeight),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DockTab.entries.forEach { tab ->
+                    val selected = tab == activeTab
+                    val icon = when (tab) {
+                        DockTab.MIXER -> Icons.Rounded.GraphicEq
+                        DockTab.PADS -> Icons.Rounded.GridView
+                        DockTab.EASY -> Icons.Rounded.Dashboard
+                        DockTab.WEB -> Icons.Rounded.Public
+                        DockTab.METER -> Icons.Rounded.Speed
+                        DockTab.AUDIO -> Icons.Rounded.SettingsInputComponent
+                    }
+                    val fg = if (selected) MixDeckColors.AmberText else MixDeckColors.TextSecondary
+                    val bg = if (selected) MixDeckColors.AccentAmber.copy(alpha = 0.09f) else Color.Transparent
 
-                if (isShortLandscape) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (selected) MixDeckColors.StripSurface else Color.Transparent)
+                            .background(bg)
                             .clickable { onSelectTab(tab) }
                             .testTag("dock_${tab.name}")
                             .semantics { contentDescription = tab.label },
-                        contentAlignment = Alignment.Center
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(32.dp)
-                                    .height(2.dp)
-                                    .clip(RoundedCornerShape(1.dp))
-                                    .background(if (selected) MixDeckColors.AccentAmber else Color.Transparent)
-                            )
-                            Spacer(Modifier.height(2.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(if (selected) MixDeckColors.AccentAmber else Color.Transparent)
+                        )
+                        if (isShortLandscape) {
                             Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = null,
                                     tint = fg,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = tab.label,
                                     color = fg,
                                     fontSize = 11.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = fg,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Spacer(Modifier.height(1.dp))
+                                Text(
+                                    text = tab.label,
+                                    color = fg,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) MixDeckColors.StripSurface else Color.Transparent)
-                            .clickable { onSelectTab(tab) }
-                            .testTag("dock_${tab.name}")
-                            .semantics { contentDescription = tab.label },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(26.dp)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(if (selected) MixDeckColors.AccentAmber else Color.Transparent)
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = fg,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = tab.label,
-                            color = fg,
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
             }
@@ -484,11 +481,15 @@ fun VerticalFaderAndMeter(
     var heightPx by remember { mutableStateOf(1f) }
     val faderPos = MixerMath.dbToFaderPos(faderDb)
 
+    // Recessed Web-style fader & stereo meter well
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .clip(RoundedCornerShape(8.dp))
+            .background(MixDeckColors.ConsoleGround)
+            .border(1.dp, MixDeckColors.WellBorder, RoundedCornerShape(8.dp))
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Vertical Studio Fader Track
@@ -496,10 +497,7 @@ fun VerticalFaderAndMeter(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .defaultMinSize(minWidth = 44.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(MixDeckColors.MeterTrackBg)
-                .border(1.dp, MixDeckColors.ControlBorder, RoundedCornerShape(6.dp))
+                .defaultMinSize(minWidth = 34.dp)
                 .let { if (faderTestTag != null) it.testTag(faderTestTag) else it }
                 .onSizeChanged { heightPx = it.height.toFloat().coerceAtLeast(1f) }
                 .pointerInput(Unit) {
@@ -521,47 +519,44 @@ fun VerticalFaderAndMeter(
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 val trackX = size.width * 0.5f
-                val padY = 12.dp.toPx()
+                val padY = 10.dp.toPx()
                 val usableH = (size.height - padY * 2).coerceAtLeast(10f)
 
+                // Unity 0 dB tick
                 val zeroY = padY + usableH * (1f - 0.78f)
                 drawLine(
-                    color = MixDeckColors.TextSecondary,
+                    color = MixDeckColors.ControlBorder.copy(alpha = 0.7f),
                     start = Offset(4.dp.toPx(), zeroY),
                     end = Offset(size.width - 4.dp.toPx(), zeroY),
-                    strokeWidth = 1.5.dp.toPx()
+                    strokeWidth = 1.dp.toPx()
                 )
 
-                drawLine(
-                    color = MixDeckColors.ControlBorder,
-                    start = Offset(trackX, padY),
-                    end = Offset(trackX, size.height - padY),
-                    strokeWidth = 3.dp.toPx()
+                // Clean recessed rail
+                drawRoundRect(
+                    color = Color(0xFF2C3646),
+                    topLeft = Offset(trackX - 2.dp.toPx(), padY),
+                    size = Size(4.dp.toPx(), usableH),
+                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
                 )
 
                 val thumbY = padY + usableH * (1f - faderPos)
-                drawLine(
-                    color = accentColor,
-                    start = Offset(trackX, size.height - padY),
-                    end = Offset(trackX, thumbY),
-                    strokeWidth = 3.dp.toPx()
-                )
-
-                val capW = (size.width - 8.dp.toPx()).coerceAtLeast(22.dp.toPx())
-                val capH = 20.dp.toPx()
+                val capW = (size.width - 4.dp.toPx()).coerceIn(24.dp.toPx(), 32.dp.toPx())
+                val capH = 18.dp.toPx()
                 val capLeft = (size.width - capW) * 0.5f
-                val capTop = (thumbY - capH * 0.5f).coerceIn(2.dp.toPx(), size.height - capH - 2.dp.toPx())
+                val capTop = (thumbY - capH * 0.5f).coerceIn(1.dp.toPx(), size.height - capH - 1.dp.toPx())
+                val capFill = if (accentColor == MixDeckColors.AccentAmber) MixDeckColors.AccentAmber else Color(0xFFE2E8F0)
+
                 drawRoundRect(
-                    color = Color(0xFFD9E2EC),
+                    color = MixDeckColors.ChassisSurface,
+                    topLeft = Offset(capLeft - 1.5.dp.toPx(), capTop - 1.5.dp.toPx()),
+                    size = Size(capW + 3.dp.toPx(), capH + 3.dp.toPx()),
+                    cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                )
+                drawRoundRect(
+                    color = capFill,
                     topLeft = Offset(capLeft, capTop),
                     size = Size(capW, capH),
                     cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                )
-                drawLine(
-                    color = MixDeckColors.ConsoleGround,
-                    start = Offset(capLeft + 3.dp.toPx(), capTop + capH * 0.5f),
-                    end = Offset(capLeft + capW - 3.dp.toPx(), capTop + capH * 0.5f),
-                    strokeWidth = 2.dp.toPx()
                 )
             }
         }
@@ -569,17 +564,16 @@ fun VerticalFaderAndMeter(
         // Stereo Segmented LED Meter + Clip Indicator
         Column(
             modifier = Modifier
-                .width(18.dp)
+                .width(15.dp)
                 .fillMaxHeight(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(if (meter.clipped) MixDeckColors.MuteRed else MixDeckColors.MeterTrackBg)
-                    .border(0.5.dp, MixDeckColors.ControlBorder, RoundedCornerShape(2.dp))
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(if (meter.clipped) MixDeckColors.MuteRed else Color(0xFF1B222D))
                     .clickable { onResetClip() }
             )
             Spacer(Modifier.height(3.dp))

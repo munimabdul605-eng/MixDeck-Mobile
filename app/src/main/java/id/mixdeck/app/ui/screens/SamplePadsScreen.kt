@@ -457,13 +457,17 @@ fun SamplePadTile(
     modifier: Modifier = Modifier
 ) {
     val preset = PadColorPreset.fromId(pad.colorId)
-    val bgColor = if (pad.hasAudio) Color(preset.bgHex) else MixDeckColors.ChassisSurface
-    val fgColor = if (pad.hasAudio) Color(preset.fgHex) else MixDeckColors.TextSecondary
+    val accentColor = Color(preset.bgHex)
+    val bgColor = when {
+        isPlaying -> MixDeckColors.StripRaised
+        pad.hasAudio -> MixDeckColors.ChassisSurface
+        else -> MixDeckColors.ChassisSurface.copy(alpha = 0.72f)
+    }
     val borderColor = when {
         isPlaying -> Color.White
         editMode -> MixDeckColors.SoloCyan
-        pad.hasAudio -> bgColor
-        else -> MixDeckColors.ControlBorder
+        pad.hasAudio -> MixDeckColors.ControlBorder
+        else -> MixDeckColors.WellBorder
     }
 
     val gestureMod = if (editMode || !pad.hasAudio) {
@@ -482,90 +486,49 @@ fun SamplePadTile(
     Box(
         modifier = modifier
             .testTag("pad_${pad.index}")
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(bgColor)
-            .border(if (isPlaying) 2.5.dp else 1.dp, borderColor, RoundedCornerShape(8.dp))
+            .border(if (isPlaying) 2.dp else 1.5.dp, borderColor, RoundedCornerShape(10.dp))
             .then(gestureMod)
-            .padding(if (compact) 5.dp else 8.dp)
+            .padding(if (compact) 6.dp else 8.dp)
     ) {
-        if (!pad.hasAudio) {
-            if (compact) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "Assign pad ${pad.index + 1}",
-                        tint = MixDeckColors.TextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(3.dp))
-                    Text("Load", fontSize = 11.sp, color = MixDeckColors.TextSecondary, maxLines = 1, softWrap = false)
-                }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "Assign pad ${pad.index + 1}",
-                        tint = MixDeckColors.TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Load",
-                        fontSize = 11.sp,
-                        color = MixDeckColors.TextSecondary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = pad.mode.shortLabel,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = fgColor.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Text(
-                        text = when {
-                            isPlaying -> "PLAY"
-                            pad.chokeGroup > 0 -> "C${pad.chokeGroup}"
-                            else -> "${(pad.volume * 100).toInt()}%"
-                        },
-                        style = TabularReadoutStyle.copy(
-                            fontSize = 10.sp,
-                            color = fgColor.copy(alpha = 0.85f)
-                        ),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-                Text(
-                    text = pad.label.ifBlank { "Pad ${pad.index + 1}" },
-                    fontSize = if (compact) 11.sp else 12.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = fgColor,
-                    maxLines = if (compact) 1 else 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Web-style colored top accent bar
+            Box(
+                modifier = Modifier
+                    .width(26.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (pad.hasAudio) accentColor else accentColor.copy(alpha = 0.45f))
+            )
+
+            Text(
+                text = if (pad.hasAudio) pad.label.ifBlank { "Pad ${pad.index + 1}" } else "Pad ${pad.index + 1}",
+                fontSize = if (compact) 11.sp else 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (pad.hasAudio) MixDeckColors.TextPrimary else MixDeckColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Text(
+                text = when {
+                    !pad.hasAudio -> "KOSONG"
+                    isPlaying -> "PLAY"
+                    pad.chokeGroup > 0 -> "${pad.mode.shortLabel}  G${pad.chokeGroup}"
+                    else -> pad.mode.shortLabel
+                },
+                style = TabularReadoutStyle.copy(
+                    fontSize = if (compact) 9.sp else 10.sp,
+                    color = if (isPlaying) MixDeckColors.AmberText else MixDeckColors.TextSecondary
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

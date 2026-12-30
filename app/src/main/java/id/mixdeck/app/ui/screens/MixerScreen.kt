@@ -78,35 +78,32 @@ fun MixerScreen(
     val isCompactPhone = cfg.screenWidthDp < 360
     val fitAllWithoutScroll = isWide && cfg.screenWidthDp >= 740
     val stripWidth = when {
-        isCompactPhone -> 104.dp
-        isWide -> 118.dp
-        else -> 112.dp
+        isCompactPhone -> 86.dp
+        isWide -> 114.dp
+        else -> 94.dp
     }
 
-    val inputChannels = state.channels.filter { it.id != ChannelId.MASTER }
-    val masterChannel = state.channels.first { it.id == ChannelId.MASTER }
+    val allChannels = state.channels
+    val inputChannels = allChannels.filter { it.id != ChannelId.MASTER }
+    val masterChannel = allChannels.first { it.id == ChannelId.MASTER }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MixDeckColors.ConsoleGround)
-            .padding(horizontal = 6.dp, vertical = if (isShortLandscape) 4.dp else 6.dp),
-        verticalArrangement = Arrangement.spacedBy(if (isShortLandscape) 4.dp else 6.dp)
+            .padding(horizontal = 8.dp, vertical = if (isShortLandscape) 4.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isShortLandscape) 4.dp else 8.dp)
     ) {
-        BgmTransportBar(
-            bgm = state.bgm,
+        // Web-style Top Quick Strip (Presets, MON, CAP, Reset Clip)
+        QuickActionStrip(
             activePresetName = state.activePresetName,
-            importStatus = state.importStatus,
-            isShortLandscape = isShortLandscape,
             micMonitorEnabled = state.micMonitorEnabled,
             appCaptureRunning = state.appCaptureRunning,
+            isShortLandscape = isShortLandscape,
             onOpenPresets = onOpenPresets,
             onToggleMicMonitor = onToggleMicMonitor,
             onToggleAppCapture = onToggleAppCapture,
-            onPickBgmFile = onPickBgmFile,
-            onTogglePlay = onToggleBgmPlay,
-            onToggleLoop = onToggleBgmLoop,
-            onSeek = onSeekBgm
+            onResetClips = onResetClips
         )
 
         if (fitAllWithoutScroll) {
@@ -114,9 +111,9 @@ fun MixerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                state.channels.forEach { ch ->
+                allChannels.forEach { ch ->
                     val meter = state.telemetry.channels.getOrElse(ch.id.index) { ChannelMeterData() }
                     ChannelStripCard(
                         channel = ch,
@@ -124,10 +121,6 @@ fun MixerScreen(
                         stripWidth = null,
                         isMaster = ch.id == ChannelId.MASTER,
                         isShortLandscape = isShortLandscape,
-                        micMonitorEnabled = state.micMonitorEnabled,
-                        appCaptureRunning = state.appCaptureRunning,
-                        onToggleMicMonitor = onToggleMicMonitor,
-                        onToggleAppCapture = onToggleAppCapture,
                         onUpdate = { fn -> onUpdateChannel(ch.id, fn) },
                         onOpenFx = { tab -> onOpenChannelFx(ch.id, tab) },
                         onResetClip = onResetClips,
@@ -159,10 +152,6 @@ fun MixerScreen(
                             stripWidth = stripWidth,
                             isMaster = false,
                             isShortLandscape = isShortLandscape,
-                            micMonitorEnabled = state.micMonitorEnabled,
-                            appCaptureRunning = state.appCaptureRunning,
-                            onToggleMicMonitor = onToggleMicMonitor,
-                            onToggleAppCapture = onToggleAppCapture,
                             onUpdate = { fn -> onUpdateChannel(ch.id, fn) },
                             onOpenFx = { tab -> onOpenChannelFx(ch.id, tab) },
                             onResetClip = onResetClips,
@@ -178,10 +167,6 @@ fun MixerScreen(
                     stripWidth = stripWidth,
                     isMaster = true,
                     isShortLandscape = isShortLandscape,
-                    micMonitorEnabled = state.micMonitorEnabled,
-                    appCaptureRunning = state.appCaptureRunning,
-                    onToggleMicMonitor = onToggleMicMonitor,
-                    onToggleAppCapture = onToggleAppCapture,
                     onUpdate = { fn -> onUpdateChannel(ChannelId.MASTER, fn) },
                     onOpenFx = { tab -> onOpenChannelFx(ChannelId.MASTER, tab) },
                     onResetClip = onResetClips,
@@ -189,26 +174,104 @@ fun MixerScreen(
                 )
             }
         }
+
+        // Web-style Bottom BGM Dock
+        BgmTransportBar(
+            bgm = state.bgm,
+            importStatus = state.importStatus,
+            isShortLandscape = isShortLandscape,
+            onPickBgmFile = onPickBgmFile,
+            onTogglePlay = onToggleBgmPlay,
+            onToggleLoop = onToggleBgmLoop,
+            onSeek = onSeekBgm
+        )
+    }
+}
+
+@Composable
+private fun QuickActionStrip(
+    activePresetName: String,
+    micMonitorEnabled: Boolean,
+    appCaptureRunning: Boolean,
+    isShortLandscape: Boolean,
+    onOpenPresets: () -> Unit,
+    onToggleMicMonitor: () -> Unit,
+    onToggleAppCapture: () -> Unit,
+    onResetClips: () -> Unit
+) {
+    val btnHeight = if (isShortLandscape) 32.dp else 38.dp
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = onOpenPresets,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MixDeckColors.ChassisSurface,
+                    contentColor = MixDeckColors.AmberText
+                ),
+                border = BorderStroke(1.dp, MixDeckColors.AccentAmber),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp),
+                modifier = Modifier
+                    .height(btnHeight)
+                    .testTag("btn_open_presets")
+            ) {
+                Text(
+                    text = "Presets: $activePresetName",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            TactileToggleButton(
+                label = if (micMonitorEnabled) "MON ON" else "NO MON",
+                active = micMonitorEnabled,
+                activeBg = MixDeckColors.SoloCyan.copy(alpha = 0.2f),
+                activeFg = MixDeckColors.SoloCyan,
+                onClick = onToggleMicMonitor,
+                minHeight = btnHeight
+            )
+
+            TactileToggleButton(
+                label = if (appCaptureRunning) "CAP ON" else "CAP OFF",
+                active = appCaptureRunning,
+                activeBg = MixDeckColors.MeterGreen.copy(alpha = 0.2f),
+                activeFg = MixDeckColors.MeterGreen,
+                onClick = onToggleAppCapture,
+                minHeight = btnHeight
+            )
+
+            TactileToggleButton(
+                label = "Reset Clip",
+                active = false,
+                activeBg = MixDeckColors.StripRaised,
+                activeFg = MixDeckColors.TextPrimary,
+                onClick = onResetClips,
+                minHeight = btnHeight
+            )
+        }
     }
 }
 
 @Composable
 private fun BgmTransportBar(
     bgm: BgmState,
-    activePresetName: String,
     importStatus: ImportStatus,
     isShortLandscape: Boolean,
-    micMonitorEnabled: Boolean,
-    appCaptureRunning: Boolean,
-    onOpenPresets: () -> Unit,
-    onToggleMicMonitor: () -> Unit,
-    onToggleAppCapture: () -> Unit,
     onPickBgmFile: () -> Unit,
     onTogglePlay: () -> Unit,
     onToggleLoop: () -> Unit,
     onSeek: (Float) -> Unit
 ) {
-    val btnHeight = if (isShortLandscape) 34.dp else 44.dp
+    val btnHeight = if (isShortLandscape) 34.dp else 40.dp
     Surface(
         color = MixDeckColors.ChassisSurface,
         border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
@@ -218,160 +281,122 @@ private fun BgmTransportBar(
             .testTag("bgm_transport_bar")
     ) {
         CompositionLocalProvider(
-            LocalMinimumInteractiveComponentSize provides if (isShortLandscape) Dp.Unspecified else 48.dp
+            LocalMinimumInteractiveComponentSize provides if (isShortLandscape) Dp.Unspecified else 44.dp
         ) {
-            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = if (isShortLandscape) 4.dp else 6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = if (isShortLandscape) 4.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isShortLandscape) 2.dp else 6.dp)
             ) {
-                Button(
-                    onClick = onPickBgmFile,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MixDeckColors.StripSurface,
-                        contentColor = MixDeckColors.TextPrimary
-                    ),
-                    border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.height(btnHeight)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("BGM", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                }
+                    Button(
+                        onClick = onPickBgmFile,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MixDeckColors.StripSurface,
+                            contentColor = MixDeckColors.TextPrimary
+                        ),
+                        border = BorderStroke(1.dp, MixDeckColors.BorderBright),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.height(btnHeight)
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("BGM", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
 
-                Text(
-                    text = when (importStatus) {
-                        is ImportStatus.Loading -> importStatus.targetLabel
-                        else -> if (bgm.hasTrack) bgm.trackName else "No BGM loaded"
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (bgm.hasTrack) MixDeckColors.TextPrimary else MixDeckColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                    Text(
+                        text = when (importStatus) {
+                            is ImportStatus.Loading -> importStatus.targetLabel
+                            else -> if (bgm.hasTrack) bgm.trackName else "Belum ada lagu BGM"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (bgm.hasTrack) MixDeckColors.TextPrimary else MixDeckColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
 
-                if (isShortLandscape) {
-                    if (bgm.hasTrack) {
+                    if (isShortLandscape && bgm.hasTrack) {
                         Text(
-                            text = "${MixerMath.formatTimeSec(bgm.positionSec)}/${MixerMath.formatTimeSec(bgm.durationSec)}",
+                            text = "${MixerMath.formatTimeSec(bgm.positionSec)} / ${MixerMath.formatTimeSec(bgm.durationSec)}",
                             style = TabularReadoutStyle.copy(fontSize = 11.sp, color = MixDeckColors.TextSecondary),
                             maxLines = 1,
                             softWrap = false
                         )
                     }
-                    TactileToggleButton(
-                        label = if (micMonitorEnabled) "MON" else "NO MON",
-                        active = micMonitorEnabled,
-                        activeBg = MixDeckColors.SoloCyan,
-                        activeFg = MixDeckColors.ConsoleGround,
-                        onClick = onToggleMicMonitor,
-                        minHeight = btnHeight
-                    )
-                    TactileToggleButton(
-                        label = if (appCaptureRunning) "CAP ON" else "CAP",
-                        active = appCaptureRunning,
-                        activeBg = MixDeckColors.MeterGreen,
-                        activeFg = MixDeckColors.ConsoleGround,
-                        onClick = onToggleAppCapture,
-                        minHeight = btnHeight
-                    )
-                }
 
-                TactileToggleButton(
-                    label = "LOOP",
-                    active = bgm.isLooping,
-                    activeBg = MixDeckColors.SoloCyan,
-                    activeFg = MixDeckColors.ConsoleGround,
-                    onClick = onToggleLoop,
-                    minHeight = btnHeight
-                )
-
-                Button(
-                    onClick = onOpenPresets,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (activePresetName != "Default") MixDeckColors.AccentAmber else MixDeckColors.StripSurface,
-                        contentColor = if (activePresetName != "Default") MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (activePresetName != "Default") MixDeckColors.AccentAmber else MixDeckColors.ControlBorder
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 7.dp),
-                    modifier = Modifier
-                        .height(btnHeight)
-                        .testTag("btn_open_presets")
-                ) {
-                    Text("Preset", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                }
-
-                Button(
-                    onClick = onTogglePlay,
-                    enabled = bgm.hasTrack,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (bgm.isPlaying) MixDeckColors.AccentAmber else MixDeckColors.StripSurface,
-                        contentColor = if (bgm.isPlaying) MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary,
-                        disabledContainerColor = MixDeckColors.ConsoleGround,
-                        disabledContentColor = MixDeckColors.TextMuted
-                    ),
-                    border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.height(btnHeight)
-                ) {
-                    Icon(
-                        imageVector = if (bgm.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (bgm.isPlaying) "Pause BGM" else "Play BGM",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            if (!isShortLandscape && bgm.hasTrack) {
-                val norm = if (bgm.durationSec > 0.1f) (bgm.positionSec / bgm.durationSec).coerceIn(0f, 1f) else 0f
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "${MixerMath.formatTimeSec(bgm.positionSec)} / ${MixerMath.formatTimeSec(bgm.durationSec)}",
-                        style = TabularReadoutStyle.copy(fontSize = 11.sp, color = MixDeckColors.TextSecondary),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Slider(
-                        value = norm,
-                        onValueChange = onSeek,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(24.dp),
-                        colors = SliderDefaults.colors(
-                            thumbColor = MixDeckColors.AccentAmber,
-                            activeTrackColor = MixDeckColors.AccentAmber,
-                            inactiveTrackColor = MixDeckColors.ControlBorder
+                    Button(
+                        onClick = onTogglePlay,
+                        enabled = bgm.hasTrack,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (bgm.isPlaying) MixDeckColors.AccentAmber else MixDeckColors.StripSurface,
+                            contentColor = if (bgm.isPlaying) MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary,
+                            disabledContainerColor = MixDeckColors.StripSurface.copy(alpha = 0.55f),
+                            disabledContentColor = MixDeckColors.TextMuted
+                        ),
+                        border = BorderStroke(1.dp, MixDeckColors.BorderBright),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.height(btnHeight)
+                    ) {
+                        Icon(
+                            imageVector = if (bgm.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (bgm.isPlaying) "Pause BGM" else "Play BGM",
+                            modifier = Modifier.size(16.dp)
                         )
+                    }
+
+                    TactileToggleButton(
+                        label = "LOOP",
+                        active = bgm.isLooping,
+                        activeBg = MixDeckColors.AccentAmber.copy(alpha = 0.18f),
+                        activeFg = MixDeckColors.AmberText,
+                        onClick = onToggleLoop,
+                        minHeight = btnHeight
+                    )
+                }
+
+                if (!isShortLandscape && bgm.hasTrack) {
+                    val norm = if (bgm.durationSec > 0.1f) (bgm.positionSec / bgm.durationSec).coerceIn(0f, 1f) else 0f
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Slider(
+                            value = norm,
+                            onValueChange = onSeek,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(24.dp),
+                            colors = SliderDefaults.colors(
+                                thumbColor = MixDeckColors.AccentAmber,
+                                activeTrackColor = MixDeckColors.AccentAmber,
+                                inactiveTrackColor = MixDeckColors.ControlBorder
+                            )
+                        )
+                        Text(
+                            text = "${MixerMath.formatTimeSec(bgm.positionSec)} / ${MixerMath.formatTimeSec(bgm.durationSec)}",
+                            style = TabularReadoutStyle.copy(fontSize = 11.sp, color = MixDeckColors.TextSecondary),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                if (importStatus is ImportStatus.Loading) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MixDeckColors.AccentAmber,
+                        trackColor = MixDeckColors.StripSurface
                     )
                 }
             }
-
-            if (importStatus is ImportStatus.Loading) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    color = MixDeckColors.AccentAmber,
-                    trackColor = MixDeckColors.StripSurface
-                )
-            }
-        }
         }
     }
 }
@@ -383,10 +408,6 @@ private fun ChannelStripCard(
     stripWidth: Dp?,
     isMaster: Boolean,
     isShortLandscape: Boolean,
-    micMonitorEnabled: Boolean,
-    appCaptureRunning: Boolean,
-    onToggleMicMonitor: () -> Unit,
-    onToggleAppCapture: () -> Unit,
     onUpdate: ((ChannelState) -> ChannelState) -> Unit,
     onOpenFx: (FxTab) -> Unit,
     onResetClip: () -> Unit,
@@ -394,290 +415,123 @@ private fun ChannelStripCard(
 ) {
     val accentColor = if (isMaster) MixDeckColors.AccentAmber else MixDeckColors.SoloCyan
     val cardMod = if (stripWidth != null) modifier.width(stripWidth) else modifier
-
-    val eqActive = channel.eqEnabled && (channel.eqLowDb != 0f || channel.eqMidDb != 0f || channel.eqHighDb != 0f)
-    val dynActive = channel.denoiseEnabled || channel.gateEnabled || channel.compEnabled
-    val fxActive = channel.reverbEnabled || channel.delayEnabled
+    val anyFxOn = channel.denoiseEnabled || channel.gateEnabled || channel.compEnabled ||
+        channel.reverbEnabled || channel.delayEnabled ||
+        (channel.eqEnabled && (channel.eqLowDb != 0f || channel.eqMidDb != 0f || channel.eqHighDb != 0f))
 
     Surface(
-        color = MixDeckColors.StripSurface,
+        color = if (isMaster) Color(0xFF181E27) else MixDeckColors.ChassisSurface,
         border = BorderStroke(1.dp, if (isMaster) MixDeckColors.AccentAmber else MixDeckColors.ControlBorder),
         shape = RoundedCornerShape(10.dp),
         modifier = cardMod.testTag("strip_${channel.id.name}")
     ) {
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(if (isShortLandscape) 4.dp else 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (isShortLandscape) 3.dp else 4.dp)
-        ) {
-            Surface(
-                onClick = { onOpenFx(FxTab.INPUT) },
-                color = if (isMaster) MixDeckColors.AccentAmber else MixDeckColors.ChassisSurface,
-                contentColor = if (isMaster) MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary,
-                border = BorderStroke(1.dp, if (isMaster) MixDeckColors.AccentAmber else MixDeckColors.ControlBorder),
-                shape = RoundedCornerShape(6.dp),
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(if (isShortLandscape) 30.dp else 40.dp)
-                    .testTag("strip_header_${channel.id.name}")
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp, vertical = if (isShortLandscape) 5.dp else 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (isShortLandscape) 4.dp else 6.dp)
             ) {
-                Row(
+                // Clean Web-style Channel Title (also clickable to open Channel FX Sheet)
+                Surface(
+                    onClick = { onOpenFx(FxTab.INPUT) },
+                    color = Color.Transparent,
+                    contentColor = MixDeckColors.TextPrimary,
+                    shape = RoundedCornerShape(6.dp),
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .fillMaxWidth()
+                        .testTag("strip_header_${channel.id.name}")
                 ) {
-                    Text(
-                        text = channel.id.shortLabel,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "Configure ${channel.id.fullName}",
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-
-            if (!isShortLandscape) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "G ${MixerMath.formatDb(channel.gainDb)}",
-                        style = TabularReadoutStyle.copy(fontSize = 10.sp, color = MixDeckColors.TextSecondary),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    when (channel.id) {
-                        ChannelId.MIC -> {
-                            Surface(
-                                onClick = onToggleMicMonitor,
-                                color = if (micMonitorEnabled) MixDeckColors.SoloCyan else MixDeckColors.ChassisSurface,
-                                contentColor = if (micMonitorEnabled) MixDeckColors.ConsoleGround else MixDeckColors.TextSecondary,
-                                border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
-                                shape = RoundedCornerShape(4.dp)
-                            ) {
-                                Text(
-                                    text = if (micMonitorEnabled) "MON" else "NO MON",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        ChannelId.APP -> {
-                            Surface(
-                                onClick = onToggleAppCapture,
-                                color = if (appCaptureRunning) MixDeckColors.MeterGreen else MixDeckColors.ChassisSurface,
-                                contentColor = if (appCaptureRunning) MixDeckColors.ConsoleGround else MixDeckColors.TextSecondary,
-                                border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
-                                shape = RoundedCornerShape(4.dp)
-                            ) {
-                                Text(
-                                    text = if (appCaptureRunning) "CAP ON" else "CAP",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        else -> {
-                            Text(
-                                text = if (channel.hpfEnabled) "HPF" else "FLAT",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (channel.hpfEnabled) MixDeckColors.AccentAmber else MixDeckColors.TextMuted,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                FxSlotChip("EQ", eqActive, isShortLandscape, Modifier.weight(1f)) { onOpenFx(FxTab.EQ) }
-                FxSlotChip("DYN", dynActive, isShortLandscape, Modifier.weight(1f)) { onOpenFx(FxTab.DYN) }
-                FxSlotChip("FX", fxActive, isShortLandscape, Modifier.weight(1f)) { onOpenFx(FxTab.FX) }
-            }
-
-            if (!isShortLandscape) {
-                if (channel.id.index <= ChannelId.APP.index) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Surface(
-                            onClick = { onUpdate { it.copy(sendPreFader = !it.sendPreFader) } },
-                            color = MixDeckColors.ChassisSurface,
-                            border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
-                            shape = RoundedCornerShape(4.dp),
-                            modifier = Modifier.height(26.dp)
-                        ) {
-                            Box(Modifier.padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = if (channel.sendPreFader) "PRE" else "PST",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (channel.sendPreFader) MixDeckColors.SoloCyan else MixDeckColors.TextSecondary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                        Slider(
-                            value = channel.sendLevel,
-                            onValueChange = { v -> onUpdate { it.copy(sendLevel = v) } },
-                            valueRange = 0f..1f,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(22.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = MixDeckColors.SoloCyan,
-                                activeTrackColor = MixDeckColors.SoloCyan,
-                                inactiveTrackColor = MixDeckColors.ControlBorder
-                            )
-                        )
-                    }
-                }
-
-                if (!isMaster) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Column(
+                        modifier = Modifier.padding(vertical = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = when {
-                                channel.pan < -0.08f -> "L${(-channel.pan * 100).toInt()}"
-                                channel.pan > 0.08f -> "R${(channel.pan * 100).toInt()}"
-                                else -> "C"
-                            },
-                            style = TabularReadoutStyle.copy(fontSize = 10.sp, color = MixDeckColors.TextSecondary),
+                            text = channel.id.shortLabel,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 11.sp,
                             maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.width(26.dp)
+                            softWrap = false
                         )
-                        Slider(
-                            value = channel.pan,
-                            onValueChange = { v -> onUpdate { it.copy(pan = v) } },
-                            valueRange = -1f..1f,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(22.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = MixDeckColors.TextPrimary,
-                                activeTrackColor = MixDeckColors.ControlBorder,
-                                inactiveTrackColor = MixDeckColors.ControlBorder
-                            )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "${MixerMath.formatDb(channel.faderDb)} dB",
+                            style = TabularReadoutStyle.copy(
+                                fontSize = 11.sp,
+                                color = if (channel.mute) MixDeckColors.MuteRed else MixDeckColors.AmberText
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                // Tall recessed vertical fader + twin stereo meter well
+                VerticalFaderAndMeter(
+                    faderDb = channel.faderDb,
+                    meter = meter,
+                    accentColor = accentColor,
+                    onFaderChange = { db -> onUpdate { it.copy(faderDb = db) } },
+                    onResetClip = onResetClip,
+                    faderTestTag = "fader_${channel.id.name}",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+
+                // Mute / Solo row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TactileToggleButton(
+                        label = "M",
+                        active = channel.mute,
+                        activeBg = MixDeckColors.MuteRed,
+                        activeFg = Color.White,
+                        onClick = { onUpdate { it.copy(mute = !it.mute) } },
+                        minHeight = if (isShortLandscape) 30.dp else 36.dp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!isMaster) {
+                        TactileToggleButton(
+                            label = "S",
+                            active = channel.solo,
+                            activeBg = MixDeckColors.SoloCyan,
+                            activeFg = MixDeckColors.ConsoleGround,
+                            onClick = { onUpdate { it.copy(solo = !it.solo) } },
+                            minHeight = if (isShortLandscape) 30.dp else 36.dp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Single clean FX button opening full ChannelFxSheet (Input/EQ/Dyn/Reverb/Delay)
+                Surface(
+                    onClick = { onOpenFx(FxTab.EQ) },
+                    color = if (anyFxOn) MixDeckColors.StripRaised else MixDeckColors.StripSurface,
+                    contentColor = if (anyFxOn) MixDeckColors.AmberText else MixDeckColors.TextPrimary,
+                    border = BorderStroke(
+                        1.dp,
+                        if (anyFxOn) MixDeckColors.AccentAmber else MixDeckColors.BorderBright
+                    ),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (isShortLandscape) 30.dp else 36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "FX",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                TactileToggleButton(
-                    label = "M",
-                    active = channel.mute,
-                    activeBg = MixDeckColors.MuteRed,
-                    activeFg = Color.White,
-                    onClick = { onUpdate { it.copy(mute = !it.mute) } },
-                    minHeight = if (isShortLandscape) 32.dp else 44.dp,
-                    modifier = Modifier.weight(1f)
-                )
-                if (!isMaster) {
-                    TactileToggleButton(
-                        label = "S",
-                        active = channel.solo,
-                        activeBg = MixDeckColors.SoloCyan,
-                        activeFg = MixDeckColors.ConsoleGround,
-                        onClick = { onUpdate { it.copy(solo = !it.solo) } },
-                        minHeight = if (isShortLandscape) 32.dp else 44.dp,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            VerticalFaderAndMeter(
-                faderDb = channel.faderDb,
-                meter = meter,
-                accentColor = accentColor,
-                onFaderChange = { db -> onUpdate { it.copy(faderDb = db) } },
-                onResetClip = onResetClip,
-                faderTestTag = "fader_${channel.id.name}",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(MixDeckColors.ConsoleGround)
-                    .padding(vertical = 2.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "${MixerMath.formatDb(channel.faderDb)} dB",
-                    style = TabularReadoutStyle.copy(
-                        fontSize = 10.sp,
-                        color = if (channel.mute) MixDeckColors.MuteRed else MixDeckColors.TextPrimary
-                    ),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-        }
-    }
-}
-
-@Composable
-private fun FxSlotChip(
-    label: String,
-    active: Boolean,
-    compact: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        color = if (active) MixDeckColors.AccentAmber else MixDeckColors.ChassisSurface,
-        contentColor = if (active) MixDeckColors.ConsoleGround else MixDeckColors.TextSecondary,
-        border = BorderStroke(1.dp, if (active) MixDeckColors.AccentAmber else MixDeckColors.ControlBorder),
-        shape = RoundedCornerShape(4.dp),
-        modifier = modifier.height(if (compact) 24.dp else 32.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false
-            )
         }
     }
 }

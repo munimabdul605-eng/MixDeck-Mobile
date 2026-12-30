@@ -135,8 +135,8 @@ jobs:
           MixDeck Mobile ${TAG}
 
           Pembaruan:
-          - Dukungan cek, unduh, verifikasi SHA256, dan instalasi pembaruan langsung dari dalam aplikasi (tab Audio).
-          - Konsistensi signature APK untuk update in-place tanpa konflik.
+          - Tampilan antarmuka mobile Android diperbarui agar senada dan lebih ramah seperti versi Web Studio (strip mixer lega, BGM dock di bawah, quick strip di atas, pad gelap dengan aksen bar warna, dan dock bawah datar).
+          - Seluruh fitur DSP, preset, 64 pad, Bluetooth/USB OTG, player Web/YMusic, dan update dalam aplikasi tetap utuh.
 
           SHA256: ${SHA}
           EOF

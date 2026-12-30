@@ -703,14 +703,14 @@ private fun EasyControlKeyButton(
     modifier: Modifier = Modifier
 ) {
     val preset = PadColorPreset.fromId(key.colorId)
-    val bg = if (active) Color(preset.bgHex) else MixDeckColors.StripSurface
-    val fg = if (active) Color(preset.fgHex) else MixDeckColors.TextPrimary
+    val accent = Color(preset.bgHex)
+    val bg = if (active) MixDeckColors.StripRaised else MixDeckColors.StripSurface
 
     Surface(
         onClick = onPress,
         color = bg,
-        contentColor = fg,
-        border = BorderStroke(1.dp, if (active) Color.White else Color(preset.bgHex)),
+        contentColor = MixDeckColors.TextPrimary,
+        border = BorderStroke(1.5.dp, if (active) Color.White else accent),
         shape = RoundedCornerShape(8.dp),
         modifier = modifier
             .height(if (compact) 40.dp else 46.dp)
@@ -719,7 +719,7 @@ private fun EasyControlKeyButton(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 6.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -727,6 +727,7 @@ private fun EasyControlKeyButton(
                 text = key.label,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
+                color = if (active) MixDeckColors.AmberText else MixDeckColors.TextPrimary,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -739,7 +740,7 @@ private fun EasyControlKeyButton(
                 Icon(
                     imageVector = Icons.Rounded.Palette,
                     contentDescription = "Change ${key.label} color",
-                    tint = fg.copy(alpha = 0.85f),
+                    tint = accent,
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -769,21 +770,26 @@ private fun EasyQuickPadsGrid(
                 for (col in 0 until 4) {
                     val pad = quickPads[row * 4 + col]
                     val preset = PadColorPreset.fromId(pad.colorId)
+                    val accent = Color(preset.bgHex)
                     val isPlaying = ((state.telemetry.activePadsMask ushr pad.index) and 1L) == 1L
-                    val bg = if (pad.hasAudio) Color(preset.bgHex) else MixDeckColors.StripSurface
-                    val fg = if (pad.hasAudio) Color(preset.fgHex) else MixDeckColors.TextSecondary
+                    val bg = if (isPlaying) MixDeckColors.StripRaised else MixDeckColors.ChassisSurface
+                    val border = when {
+                        isPlaying -> Color.White
+                        pad.hasAudio -> MixDeckColors.ControlBorder
+                        else -> MixDeckColors.WellBorder
+                    }
 
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                             .testTag("easy_pad_${pad.index}")
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(bg)
                             .border(
-                                width = if (isPlaying) 2.5.dp else 1.dp,
-                                color = if (isPlaying) Color.White else MixDeckColors.ControlBorder,
-                                shape = RoundedCornerShape(8.dp)
+                                width = if (isPlaying) 2.dp else 1.5.dp,
+                                color = border,
+                                shape = RoundedCornerShape(10.dp)
                             )
                             .pointerInput(pad.index) {
                                 awaitEachGesture {
@@ -793,18 +799,29 @@ private fun EasyQuickPadsGrid(
                                     onPadUp(pad.index)
                                 }
                             }
-                            .padding(6.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
-                        Text(
-                            text = pad.label.ifBlank { "Pad ${pad.index + 1}" },
-                            color = fg,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(24.dp)
+                                    .height(3.5.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(if (pad.hasAudio) accent else accent.copy(alpha = 0.4f))
+                            )
+                            Text(
+                                text = pad.label.ifBlank { "Pad ${pad.index + 1}" },
+                                color = if (pad.hasAudio) MixDeckColors.TextPrimary else MixDeckColors.TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
