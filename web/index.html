@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0D1014">
+  <meta name="description" content="MixDeck Web Studio: 6-channel live audio mixer, 64-pad soundboard, 4-mode studio reverb, compressor, noise gate, dan player Web Audio langsung di browser.">
+  <title>MixDeck Web Studio | Audio Mixer &amp; Soundboard</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a href="#main-workspace" class="skip-link">Lewati ke area kerja mixer</a>
+
+  <div class="app-shell">
+    <header class="top-bar">
+      <div class="brand-cluster">
+        <div class="brand-mark" aria-hidden="true">MD</div>
+        <div class="brand-text">
+          <h1>MixDeck</h1>
+          <p id="top-telemetry" class="telemetry-line">Engine Off</p>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button id="btn-top-apk" type="button" class="btn-chip btn-apk" title="Buka unduhan aplikasi Android APK">
+          APK
+        </button>
+        <button id="btn-engine-toggle" type="button" class="btn-top btn-engine" aria-pressed="false">
+          START
+        </button>
+        <button id="btn-stop-all" type="button" class="btn-top btn-stop">
+          STOP ALL
+        </button>
+      </div>
+    </header>
+
+    <main id="main-workspace" class="workspace" tabindex="-1">
+      <div id="status-banner" class="status-banner" role="status" aria-live="polite" hidden>
+        <span id="status-banner-text"></span>
+        <button id="btn-dismiss-status" type="button" class="btn-text-only">OK</button>
+      </div>
+
+      <!-- TAB 1: MIXER -->
+      <section id="panel-mixer" class="tab-panel active" role="tabpanel" aria-labelledby="tab-mixer">
+        <div class="quick-strip">
+          <button id="btn-open-presets" type="button" class="btn-quick btn-quick-amber">
+            Presets: <span id="active-preset-name">Default</span>
+          </button>
+          <button id="btn-toggle-mon" type="button" class="btn-quick" aria-pressed="false">
+            NO MON
+          </button>
+          <button id="btn-toggle-cap" type="button" class="btn-quick" aria-pressed="false">
+            CAP OFF
+          </button>
+          <button id="btn-reset-clips" type="button" class="btn-quick">
+            Reset Clip
+          </button>
+        </div>
+
+        <div id="mixer-strip-rack" class="strip-rack" aria-label="Saluran mixer 6 track"></div>
+
+        <div class="bgm-dock">
+          <div class="bgm-dock-row">
+            <button id="btn-pick-bgm" type="button" class="btn-secondary">Pilih Audio</button>
+            <span id="bgm-filename" class="bgm-title">Belum ada lagu BGM</span>
+            <button id="btn-bgm-play" type="button" class="btn-icon-action" aria-label="Putar atau jeda BGM">Putar</button>
+            <button id="btn-bgm-loop" type="button" class="btn-icon-action" aria-pressed="false" aria-label="Ulangi lagu BGM">Loop</button>
+          </div>
+          <div class="bgm-seek-row">
+            <label for="bgm-seek" class="sr-only">Posisi lagu BGM</label>
+            <input id="bgm-seek" type="range" min="0" max="1000" value="0" class="seek-slider">
+            <span id="bgm-time" class="mono-time">00:00 / 00:00</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: PADS -->
+      <section id="panel-pads" class="tab-panel" role="tabpanel" aria-labelledby="tab-pads" hidden>
+        <div class="pads-toolbar">
+          <div class="bank-group" role="group" aria-label="Bank soundboard">
+            <button type="button" class="btn-bank active" data-bank="0">A</button>
+            <button type="button" class="btn-bank" data-bank="1">B</button>
+            <button type="button" class="btn-bank" data-bank="2">C</button>
+            <button type="button" class="btn-bank" data-bank="3">D</button>
+          </div>
+          <div class="pads-toolbar-right">
+            <button id="btn-pad-edit" type="button" class="btn-secondary" aria-pressed="false">EDIT</button>
+            <button id="btn-open-kits" type="button" class="btn-secondary">Kits (<span id="active-kit-name">Starter Kit</span>)</button>
+          </div>
+        </div>
+
+        <p id="pad-edit-hint" class="info-banner" hidden>
+          Mode Edit aktif: ketuk pad mana saja untuk ubah nama, warna, file audio, mode main, atau Choke Group.
+        </p>
+
+        <div id="pad-grid" class="pad-grid" aria-label="Grid 16 Sample Pad"></div>
+      </section>
+
+      <!-- TAB 3: EASY MODE -->
+      <section id="panel-easy" class="tab-panel" role="tabpanel" aria-labelledby="tab-easy" hidden>
+        <div class="quick-strip">
+          <button id="btn-easy-presets" type="button" class="btn-quick btn-quick-amber">Presets</button>
+          <button id="btn-easy-mon" type="button" class="btn-quick" aria-pressed="false">NO MON</button>
+          <button id="btn-easy-cap" type="button" class="btn-quick" aria-pressed="false">CAP OFF</button>
+          <button id="btn-easy-view-toggle" type="button" class="btn-quick">Mode: Pads</button>
+        </div>
+
+        <div class="easy-grid">
+          <div class="easy-left-col">
+            <div class="surface-card">
+              <div class="card-head">
+                <h2>Level Cepat (6 Channel)</h2>
+              </div>
+              <div id="easy-fader-rack" class="easy-fader-rack"></div>
+            </div>
+
+            <div class="surface-card">
+              <div class="card-head">
+                <h2>Tombol Kontrol Cepat</h2>
+                <span class="hint-text">Klik kanan / tahan untuk ganti warna</span>
+              </div>
+              <div id="easy-control-keys" class="control-keys-grid"></div>
+            </div>
+          </div>
+
+          <div class="easy-right-col">
+            <div id="easy-pads-box" class="surface-card">
+              <div class="card-head">
+                <h2>Starter Soundboard (Bank A)</h2>
+                <button id="btn-easy-bgm" type="button" class="btn-secondary">Putar BGM</button>
+              </div>
+              <div id="easy-pad-grid" class="pad-grid pad-grid-compact"></div>
+            </div>
+
+            <div id="easy-web-box" class="surface-card" hidden>
+              <div class="card-head">
+                <h2>Pemutar Web &amp; CH 3 APP</h2>
+              </div>
+              <p class="muted-copy">
+                Ketuk tombol di bawah untuk membuka pemutar YouTube atau YT Music, lalu muat audio ke jalur CH 3 APP.
+              </p>
+              <div class="button-row-wrap">
+                <button id="btn-easy-open-web-tab" type="button" class="btn-primary">Buka Tab Web Player</button>
+                <button id="btn-easy-load-app-audio" type="button" class="btn-secondary">Muat Lagu ke CH 3 APP</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: WEB PLAYER -->
+      <section id="panel-web" class="tab-panel" role="tabpanel" aria-labelledby="tab-web" hidden>
+        <div class="web-grid">
+          <div class="surface-card">
+            <div class="card-head">
+              <h2>Browser Player &amp; YouTube</h2>
+              <span class="hint-text">Embed YouTube + Pemutar Eksternal</span>
+            </div>
+
+            <form id="web-nav-form" class="web-url-form">
+              <label for="web-url-input" class="sr-only">URL YouTube atau kata kunci lagu</label>
+              <input id="web-url-input" type="url" inputmode="url" placeholder="Tempel link YouTube / YT Music atau judul lagu" value="https://m.youtube.com">
+              <button id="btn-web-paste" type="button" class="btn-secondary">Paste</button>
+              <button type="submit" class="btn-primary">Buka</button>
+            </form>
+
+            <div id="bookmark-bar" class="button-row-wrap" aria-label="Bookmark player musik"></div>
+
+            <div class="bookmark-add-row">
+              <label for="bm-title-input" class="sr-only">Nama bookmark baru</label>
+              <input id="bm-title-input" type="text" placeholder="Nama bookmark">
+              <button id="btn-add-bookmark" type="button" class="btn-secondary">Simpan URL</button>
+            </div>
+
+            <div id="web-embed-container" class="embed-box">
+              <div id="web-embed-empty" class="embed-placeholder">
+                <p><strong>Pratinjau Embed YouTube:</strong> tempel link video YouTube (watch, youtu.be, atau shorts) lalu tekan Buka untuk putar di sini.</p>
+                <div class="button-row-wrap">
+                  <button id="btn-launch-yt" type="button" class="btn-secondary">Buka YouTube</button>
+                  <button id="btn-launch-ytm" type="button" class="btn-secondary">Buka YT Music</button>
+                  <button id="btn-launch-ymusic" type="button" class="btn-secondary">YMusic (Android)</button>
+                </div>
+              </div>
+              <iframe id="yt-embed-frame" title="Pemutar Video YouTube" loading="lazy" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen hidden></iframe>
+            </div>
+          </div>
+
+          <div class="surface-card">
+            <div class="card-head">
+              <h2>Routing Audio ke CH 3 APP</h2>
+              <span id="app-cap-badge" class="badge-state">IDLE</span>
+            </div>
+            <p class="muted-copy">
+              Browser desktop dapat menangkap audio tab Chrome lewat tombol Tangkap Audio Tab. Di browser HP, sandbox sistem memblokir tangkap audio lintas aplikasi: gunakan pemutar file CH 3 APP di bawah atau pasang versi Android APK untuk CAP sistem penuh.
+            </p>
+            <div class="button-row-wrap">
+              <button id="btn-web-cap" type="button" class="btn-primary" aria-pressed="false">Tangkap Audio Tab (CAP)</button>
+              <button id="btn-pick-app-audio" type="button" class="btn-secondary">Muat Lagu Lokal ke CH 3 APP</button>
+            </div>
+            <div id="app-track-controls" class="bgm-dock" style="margin-top: 10px;" hidden>
+              <div class="bgm-dock-row">
+                <span id="app-track-name" class="bgm-title">Track CH 3 APP</span>
+                <button id="btn-app-track-toggle" type="button" class="btn-secondary">Play / Pause</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: METER SUITE -->
+      <section id="panel-meter" class="tab-panel" role="tabpanel" aria-labelledby="tab-meter" hidden>
+        <div id="meter-stopped-banner" class="surface-card banner-warning">
+          <div>
+            <h2>Mesin Audio Belum Aktif</h2>
+            <p class="muted-copy">Tekan START untuk mulai membaca level stereo Master dan meter 6 channel secara real-time.</p>
+          </div>
+          <button id="btn-meter-start" type="button" class="btn-primary">Nyalakan Engine</button>
+        </div>
+
+        <div class="meter-grid">
+          <div class="surface-card">
+            <div class="card-head">
+              <h2>Master Output Meter (24 Segmen)</h2>
+              <button id="btn-meter-reset-clip" type="button" class="btn-secondary">Reset Peak / Clip</button>
+            </div>
+            <canvas id="master-meter-canvas" class="meter-canvas" width="600" height="128" aria-label="Grafik meter stereo Master kiri dan kanan"></canvas>
+            <div class="meter-stats-row">
+              <div class="stat-pill"><span class="stat-k">Sample Rate</span><span id="stat-sr" class="stat-v">48000 Hz</span></div>
+              <div class="stat-pill"><span class="stat-k">Latensi Est.</span><span id="stat-lat" class="stat-v">0.0 ms</span></div>
+              <div class="stat-pill"><span class="stat-k">Status CAP</span><span id="stat-cap" class="stat-v">IDLE</span></div>
+              <div class="stat-pill"><span class="stat-k">Mode Audio</span><span id="stat-engine" class="stat-v">STOPPED</span></div>
+            </div>
+          </div>
+
+          <div class="surface-card">
+            <div class="card-head">
+              <h2>Channel Bus Levels (CH 0 - CH 5)</h2>
+            </div>
+            <div id="bus-meter-list" class="bus-meter-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: AUDIO ROUTING & APK -->
+      <section id="panel-audio" class="tab-panel" role="tabpanel" aria-labelledby="tab-audio" hidden>
+        <div class="audio-grid">
+          <div class="surface-card">
+            <div class="card-head">
+              <h2>Web Audio Engine &amp; Mikrofon</h2>
+            </div>
+            <p id="audio-engine-desc" class="muted-copy">Engine berhenti. Nyalakan engine untuk memproses Mic, Pads, BGM, dan Efek.</p>
+            <div class="button-row-wrap">
+              <button id="btn-audio-engine" type="button" class="btn-primary">Nyalakan Engine</button>
+              <button id="btn-audio-mic" type="button" class="btn-secondary">Aktifkan Izin Mic</button>
+              <button id="btn-audio-mon" type="button" class="btn-secondary" aria-pressed="false">Monitor: OFF</button>
+            </div>
+          </div>
+
+          <div class="surface-card">
+            <div class="card-head">
+              <h2>Input / Output Perangkat (USB OTG, Maono, Headset)</h2>
+              <button id="btn-refresh-devices" type="button" class="btn-secondary">Refresh</button>
+            </div>
+            <div class="device-select-group">
+              <label for="select-input-device">Perangkat Input (Mikrofon / USB Audio In)</label>
+              <select id="select-input-device"></select>
+            </div>
+            <div class="device-select-group">
+              <label for="select-output-device">Perangkat Output (Speaker / Headset / USB Out)</label>
+              <select id="select-output-device"></select>
+              <p id="output-routing-note" class="hint-text">Pilih output perangkat jika browser mendukung Audio Output Routing (Chrome Desktop/Android tertentu).</p>
+            </div>
+          </div>
+
+          <div class="surface-card">
+            <div class="card-head">
+              <h2>Kits, Presets &amp; Cadangan Lokal</h2>
+            </div>
+            <p class="muted-copy">Preset dan sampel pad kustom Anda tersimpan otomatis di browser ini.</p>
+            <div class="button-row-wrap">
+              <button id="btn-audio-presets" type="button" class="btn-secondary">Kelola Presets</button>
+              <button id="btn-audio-kits" type="button" class="btn-secondary">Kelola Sound Kits</button>
+            </div>
+          </div>
+
+          <div class="surface-card surface-accent">
+            <div class="card-head">
+              <h2>Aplikasi Android (APK Resmi)</h2>
+              <button id="btn-refresh-release" type="button" class="btn-secondary">Cek Rilis</button>
+            </div>
+            <div id="apk-release-box" class="release-box">
+              <p class="muted-copy">Memuat informasi rilis GitHub terbaru...</p>
+            </div>
+            <div class="button-row-wrap" style="margin-top: 8px;">
+              <button id="btn-pwa-install" type="button" class="btn-secondary" hidden>Pasang ke Layar Utama (PWA)</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-dock" role="tablist" aria-label="Navigasi ruang kerja MixDeck">
+      <button id="tab-mixer" type="button" role="tab" aria-selected="true" aria-controls="panel-mixer" data-tab="mixer" class="dock-btn active">Mixer</button>
+      <button id="tab-pads" type="button" role="tab" aria-selected="false" aria-controls="panel-pads" data-tab="pads" class="dock-btn">Pads</button>
+      <button id="tab-easy" type="button" role="tab" aria-selected="false" aria-controls="panel-easy" data-tab="easy" class="dock-btn">Easy</button>
+      <button id="tab-web" type="button" role="tab" aria-selected="false" aria-controls="panel-web" data-tab="web" class="dock-btn">Web</button>
+      <button id="tab-meter" type="button" role="tab" aria-selected="false" aria-controls="panel-meter" data-tab="meter" class="dock-btn">Meter</button>
+      <button id="tab-audio" type="button" role="tab" aria-selected="false" aria-controls="panel-audio" data-tab="audio" class="dock-btn">Audio</button>
+    </nav>
+  </div>
+
+  <!-- Hidden file inputs -->
+  <input id="file-bgm-input" type="file" accept="audio/*" hidden>
+  <input id="file-pad-input" type="file" accept="audio/*" hidden>
+  <input id="file-app-input" type="file" accept="audio/*" hidden>
+
+  <!-- DIALOG 1: CHANNEL FX -->
+  <dialog id="dialog-fx" class="mixdeck-dialog" aria-labelledby="fx-dialog-title">
+    <div class="dialog-header">
+      <h1 id="fx-dialog-title">Channel FX</h1>
+      <button type="button" class="btn-close-dialog" data-close-dialog="dialog-fx" aria-label="Tutup panel efek">Tutup</button>
+    </div>
+    <div class="dialog-subtabs" role="tablist" aria-label="Kategori Efek">
+      <button type="button" role="tab" class="subtab-btn active" data-fxtab="eq" aria-selected="true">EQ &amp; Send</button>
+      <button type="button" role="tab" class="subtab-btn" data-fxtab="dyn" aria-selected="false">Dyn &amp; Denoise</button>
+      <button type="button" role="tab" class="subtab-btn" data-fxtab="fx" aria-selected="false">Reverb &amp; Delay</button>
+    </div>
+    <div id="fx-dialog-body" class="dialog-body"></div>
+  </dialog>
+
+  <!-- DIALOG 2: PRESETS -->
+  <dialog id="dialog-presets" class="mixdeck-dialog" aria-labelledby="presets-dialog-title">
+    <div class="dialog-header">
+      <h1 id="presets-dialog-title">Mixer Presets</h1>
+      <button type="button" class="btn-close-dialog" data-close-dialog="dialog-presets" aria-label="Tutup daftar preset">Tutup</button>
+    </div>
+    <div class="dialog-body">
+      <div class="inline-form">
+        <label for="new-preset-name" class="sr-only">Nama preset baru</label>
+        <input id="new-preset-name" type="text" placeholder="Nama preset baru">
+        <button id="btn-save-preset" type="button" class="btn-primary">Simpan Mix</button>
+      </div>
+      <div id="presets-list" class="modal-list"></div>
+    </div>
+  </dialog>
+
+  <!-- DIALOG 3: PAD EDITOR -->
+  <dialog id="dialog-pad" class="mixdeck-dialog" aria-labelledby="pad-dialog-title">
+    <div class="dialog-header">
+      <h1 id="pad-dialog-title">Edit Pad</h1>
+      <button type="button" class="btn-close-dialog" data-close-dialog="dialog-pad" aria-label="Tutup editor pad">Tutup</button>
+    </div>
+    <div id="pad-dialog-body" class="dialog-body"></div>
+  </dialog>
+
+  <!-- DIALOG 4: KIT MANAGER -->
+  <dialog id="dialog-kits" class="mixdeck-dialog" aria-labelledby="kits-dialog-title">
+    <div class="dialog-header">
+      <h1 id="kits-dialog-title">Sound Kit Manager</h1>
+      <button type="button" class="btn-close-dialog" data-close-dialog="dialog-kits" aria-label="Tutup manajer kit">Tutup</button>
+    </div>
+    <div class="dialog-body">
+      <div class="inline-form">
+        <label for="new-kit-name" class="sr-only">Nama sound kit baru</label>
+        <input id="new-kit-name" type="text" placeholder="Nama sound kit baru">
+        <button id="btn-save-kit" type="button" class="btn-primary">Simpan Kit</button>
+      </div>
+      <button id="btn-restore-starter" type="button" class="btn-secondary" style="width:100%; margin-bottom:10px;">
+        Kembalikan Starter Kit Bawaan
+      </button>
+      <div id="kits-list" class="modal-list"></div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "MixDeck Web Studio",
+  "short_name": "MixDeck",
+  "description": "Audio mixer 6-channel, 64 soundboard pad, 4-mode studio reverb, compressor, noise gate, dan player Web Audio.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0D1014",
+  "theme_color": "#0D1014",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
