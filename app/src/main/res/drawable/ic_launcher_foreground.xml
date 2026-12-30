@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clean hardware placeholder monogram MD with amber meter bar (R-23) -->
+    <path
+        android:fillColor="#F0F4F8"
+        android:pathData="M28,68V38h7l9,17l9,-17h7v30h-6V49l-8,14h-4l-8,-14v19h-6z" />
+    <path
+        android:fillColor="#F0F4F8"
+        android:pathData="M66,38h9c8,0 13,5 13,15c0,10 -5,15 -13,15h-9V38zM72,44v18h3c4.5,0 7,-3 7,-9c0,-6 -2.5,-9 -7,-9h-3z" />
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M28,74h52v5h-52z" />
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M28,74h34v5h-34z" />
+</vector>
