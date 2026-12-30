@@ -162,6 +162,7 @@ fun EasyModeScreen(
                     state = state,
                     masterMeter = masterMeter,
                     landscape = true,
+                    compactHeight = false,
                     onToggleEasyWebPlayer = onToggleEasyWebPlayer,
                     onToggleAppCapture = onToggleAppCapture,
                     onPickBgmFile = onPickBgmFile,
@@ -214,7 +215,7 @@ fun EasyModeScreen(
             )
         }
     } else {
-        val channelRowHeight = if (isCompactHeight) 275.dp else 310.dp
+        val channelRowHeight = if (isCompactHeight) 260.dp else 310.dp
         val centerAreaHeight = if (state.easyShowWebPlayer) 210.dp else if (isCompactHeight) 140.dp else 160.dp
 
         Column(
@@ -229,6 +230,7 @@ fun EasyModeScreen(
                 state = state,
                 masterMeter = masterMeter,
                 landscape = false,
+                compactHeight = isCompactHeight,
                 onToggleEasyWebPlayer = onToggleEasyWebPlayer,
                 onToggleAppCapture = onToggleAppCapture,
                 onPickBgmFile = onPickBgmFile,
@@ -428,6 +430,7 @@ private fun EasyCenterDeck(
     state: MixerUiState,
     masterMeter: ChannelMeterData,
     landscape: Boolean,
+    compactHeight: Boolean,
     onToggleEasyWebPlayer: () -> Unit,
     onToggleAppCapture: () -> Unit,
     onPickBgmFile: () -> Unit,
@@ -437,7 +440,7 @@ private fun EasyCenterDeck(
     modifier: Modifier = Modifier
 ) {
     val micCh = state.channels[ChannelId.MIC.index]
-    val btnHeight = if (landscape) 36.dp else 44.dp
+    val btnHeight = if (landscape) 36.dp else if (compactHeight) 40.dp else 44.dp
 
     Surface(
         color = MixDeckColors.ChassisSurface,
@@ -446,11 +449,11 @@ private fun EasyCenterDeck(
         modifier = modifier
     ) {
         CompositionLocalProvider(
-            LocalMinimumInteractiveComponentSize provides if (landscape) Dp.Unspecified else 48.dp
+            LocalMinimumInteractiveComponentSize provides if (landscape || compactHeight) Dp.Unspecified else 48.dp
         ) {
         Column(
-            modifier = Modifier.padding(if (landscape) 7.dp else 10.dp),
-            verticalArrangement = Arrangement.spacedBy(if (landscape) 6.dp else 8.dp)
+            modifier = Modifier.padding(if (landscape) 7.dp else if (compactHeight) 8.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (landscape || compactHeight) 6.dp else 8.dp)
         ) {
             if (landscape) {
                 Row(

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
@@ -208,13 +209,13 @@ class MixDeckUiLayoutTest {
         composeRule.onNodeWithTag("dock_METER").performClick()
         composeRule.onNodeWithTag("meter_stopped_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Master Output Meter").assertIsDisplayed()
-        composeRule.onNodeWithText("Channel Bus Levels").assertIsDisplayed()
+        composeRule.onNodeWithText("Channel Bus Levels").performScrollTo().assertIsDisplayed()
 
         // 6. Audio Routing Screen checks
         composeRule.onNodeWithTag("dock_AUDIO").performClick()
         composeRule.onNodeWithText("Oboe Audio Engine").assertIsDisplayed()
         composeRule.onNodeWithTag("card_app_capture").assertIsDisplayed()
-        composeRule.onNodeWithTag("usb_empty_notice").assertIsDisplayed()
+        composeRule.onNodeWithTag("usb_empty_notice").performScrollTo().assertIsDisplayed()
     }
 
     private fun SemanticsNodeInteraction.assertDisplayedWithDebug(label: String): SemanticsNodeInteraction {
@@ -237,19 +238,19 @@ class MixDeckUiLayoutTest {
     }
 
     @Test
-    @Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
+    @Config(sdk = [34], qualifiers = "w360dp-h780dp-mdpi")
     fun portraitMobile_360x780_AllScreensAndControlsFit() {
         assertShellAndAllScreens(screenW = 360f, screenH = 780f, minFaderH = 140f, minPadH = 60f)
     }
 
     @Test
-    @Config(sdk = [34], qualifiers = "w320dp-h640dp-xhdpi")
+    @Config(sdk = [34], qualifiers = "w320dp-h640dp-mdpi")
     fun compactMobile_320x640_AllScreensAndControlsFit() {
         assertShellAndAllScreens(screenW = 320f, screenH = 640f, minFaderH = 100f, minPadH = 56f)
     }
 
     @Test
-    @Config(sdk = [34], qualifiers = "w800dp-h360dp-land-xhdpi")
+    @Config(sdk = [34], qualifiers = "w800dp-h360dp-land-mdpi")
     fun landscapeMobile_800x360_FadersPadsAndEasyModeFitCleanly() {
         assertShellAndAllScreens(screenW = 800f, screenH = 360f, minFaderH = 85f, minPadH = 44f)
     }

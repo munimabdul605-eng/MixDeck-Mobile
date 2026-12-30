@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -583,15 +582,17 @@ fun PadEditorSheet(
     var labelText by remember(pad.index, pad.label) { mutableStateOf(pad.label) }
 
     BackHandler(onBack = onDismiss)
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding()
+            .background(Color.Black.copy(alpha = 0.65f))
+            .statusBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.65f))
+                .weight(1f)
+                .fillMaxWidth()
                 .clickable(onClick = onDismiss)
         )
         Surface(
@@ -600,17 +601,11 @@ fun PadEditorSheet(
             border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
             modifier = Modifier
-                .align(Alignment.BottomCenter)
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .heightIn(max = (cfg.screenHeightDp * 0.90f).dp)
                 .navigationBarsPadding()
                 .imePadding()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                )
         ) {
             Column(
                     modifier = Modifier
