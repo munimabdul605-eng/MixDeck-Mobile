@@ -70,6 +70,16 @@ class MixDeckUiLayoutTest {
                 onSelectPadBank = { b -> state = state.copy(selectedPadBank = b) },
                 onTogglePadEditMode = { state = state.copy(padEditMode = !state.padEditMode) },
                 onSetShowKitManager = { show -> state = state.copy(showKitManager = show) },
+                onSetShowPresetSheet = { show -> state = state.copy(showPresetSheet = show) },
+                onApplyPreset = { preset ->
+                    state = state.copy(
+                        channels = preset.channels,
+                        activePresetName = preset.name,
+                        showPresetSheet = false
+                    )
+                },
+                onSavePreset = { name -> events.add("save_preset_$name") },
+                onDeletePreset = { fn -> events.add("del_preset_$fn") },
                 onPadDown = { idx -> events.add("pad_down_$idx") },
                 onPadUp = { idx -> events.add("pad_up_$idx") },
                 onOpenPadEditor = { idx -> state = state.copy(editingPadIndex = idx) },
@@ -134,6 +144,17 @@ class MixDeckUiLayoutTest {
         assertTrue("fader_MIC too short: ${faderMic.height}", faderMic.height.value >= minFaderH)
         assertTrue("fader_MASTER too short: ${faderMaster.height}", faderMaster.height.value >= minFaderH)
         assertTrue("fader_MASTER clipped right: ${faderMaster.right}", faderMaster.right.value <= screenW + 1f)
+
+        // 1b. Presets Sheet checks (Open from Mixer bar, verify 6 built-ins + Save input, apply Karaoke)
+        val presetBtn = composeRule.onNodeWithTag("btn_open_presets").assertDisplayedWithDebug("btn_open_presets")
+        assertTrue("btn_open_presets overflow", presetBtn.getUnclippedBoundsInRoot().right.value <= screenW + 1f)
+        presetBtn.tapVerified("btn_open_presets")
+        composeRule.onNodeWithTag("preset_name_input").assertDisplayedWithDebug("preset_name_input")
+        composeRule.onNodeWithTag("btn_save_preset").assertDisplayedWithDebug("btn_save_preset")
+        composeRule.onNodeWithTag("preset_builtin_karaoke_hall").tapVerified("preset_builtin_karaoke_hall")
+        composeRule.runOnIdle {
+            assertTrue(getState().activePresetName == "Karaoke / Vokal Hall")
+        }
 
         // Click Channel header -> open ChannelFxSheet -> verify Input, EQ, Dyn (Denoise Learn), FX -> close
         composeRule.onNodeWithTag("strip_header_MIC").tapVerified("strip_header_MIC")

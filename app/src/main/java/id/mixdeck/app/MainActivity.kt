@@ -38,6 +38,7 @@ import id.mixdeck.app.model.ChannelMeterData
 import id.mixdeck.app.model.ChannelState
 import id.mixdeck.app.model.DockTab
 import id.mixdeck.app.model.FxTab
+import id.mixdeck.app.model.MixerPreset
 import id.mixdeck.app.model.MixerUiState
 import id.mixdeck.app.model.PadPlayMode
 import id.mixdeck.app.ui.components.PersistentBottomDock
@@ -47,6 +48,7 @@ import id.mixdeck.app.ui.screens.ChannelFxSheet
 import id.mixdeck.app.ui.screens.EasyModeScreen
 import id.mixdeck.app.ui.screens.KitManagerDialog
 import id.mixdeck.app.ui.screens.MeterSuiteScreen
+import id.mixdeck.app.ui.screens.MixerPresetSheet
 import id.mixdeck.app.ui.screens.MixerScreen
 import id.mixdeck.app.ui.screens.PadEditorSheet
 import id.mixdeck.app.ui.screens.SamplePadsScreen
@@ -136,6 +138,10 @@ class MainActivity : ComponentActivity() {
                 onSelectPadBank = viewModel::selectPadBank,
                 onTogglePadEditMode = viewModel::togglePadEditMode,
                 onSetShowKitManager = viewModel::setShowKitManager,
+                onSetShowPresetSheet = viewModel::setShowPresetSheet,
+                onApplyPreset = viewModel::applyMixerPreset,
+                onSavePreset = viewModel::saveCurrentAsPreset,
+                onDeletePreset = viewModel::deleteCustomPreset,
                 onPadDown = viewModel::triggerPadDown,
                 onPadUp = viewModel::releasePadUp,
                 onOpenPadEditor = viewModel::openPadEditor,
@@ -244,6 +250,10 @@ fun MixDeckAppContent(
     onSelectPadBank: (Int) -> Unit,
     onTogglePadEditMode: () -> Unit,
     onSetShowKitManager: (Boolean) -> Unit,
+    onSetShowPresetSheet: (Boolean) -> Unit,
+    onApplyPreset: (MixerPreset) -> Unit,
+    onSavePreset: (String) -> Unit,
+    onDeletePreset: (String) -> Unit,
     onPadDown: (Int) -> Unit,
     onPadUp: (Int) -> Unit,
     onOpenPadEditor: (Int) -> Unit,
@@ -306,6 +316,7 @@ fun MixDeckAppContent(
                         state = state,
                         onUpdateChannel = onUpdateChannel,
                         onOpenChannelFx = onOpenChannelFx,
+                        onOpenPresets = { onSetShowPresetSheet(true) },
                         onToggleMicMonitor = onToggleMicMonitor,
                         onToggleAppCapture = onToggleAppCapture,
                         onResetClips = onResetClips,
@@ -373,7 +384,8 @@ fun MixDeckAppContent(
                         onRefreshDevices = onRefreshDevices,
                         onSelectInput = onSelectInput,
                         onSelectOutput = onSelectOutput,
-                        onOpenKitManager = { onSetShowKitManager(true) }
+                        onOpenKitManager = { onSetShowKitManager(true) },
+                        onOpenPresets = { onSetShowPresetSheet(true) }
                     )
                 }
 
@@ -408,6 +420,10 @@ fun MixDeckAppContent(
                     channel = ch,
                     meter = meter,
                     initialTab = initialTab,
+                    onOpenPresets = {
+                        onCloseChannelFx()
+                        onSetShowPresetSheet(true)
+                    },
                     onDismiss = onCloseChannelFx,
                     onStartDenoiseLearn = { onStartDenoiseLearn(chId) },
                     onUpdate = { fn -> onUpdateChannel(chId, fn) }
@@ -424,6 +440,17 @@ fun MixDeckAppContent(
                         onUpdatePadMeta(padIdx, lbl, clr, vol, mode, choke)
                     },
                     onClearPad = { onClearPad(padIdx) }
+                )
+            }
+
+            if (state.showPresetSheet) {
+                MixerPresetSheet(
+                    activePresetName = state.activePresetName,
+                    customPresets = state.customPresets,
+                    onDismiss = { onSetShowPresetSheet(false) },
+                    onApplyPreset = onApplyPreset,
+                    onSavePreset = onSavePreset,
+                    onDeletePreset = onDeletePreset
                 )
             }
 

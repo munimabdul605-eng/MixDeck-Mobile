@@ -97,9 +97,9 @@ data class ChannelState(
     val compRatio: Float = 3f,
     val compMakeupDb: Float = 2f,
     val reverbEnabled: Boolean = id == ChannelId.FX_BUS,
-    val reverbRoom: Float = 0.58f,
-    val reverbDamp: Float = 0.45f,
-    val reverbWet: Float = if (id == ChannelId.FX_BUS) 0.45f else 0.22f,
+    val reverbRoom: Float = 0.68f,
+    val reverbDamp: Float = 0.35f,
+    val reverbWet: Float = if (id == ChannelId.FX_BUS) 0.72f else 0.36f,
     val delayEnabled: Boolean = false,
     val delayTimeMs: Float = 260f,
     val delayFeedback: Float = 0.32f,
@@ -186,6 +186,15 @@ data class SavedKitSummary(
     val updatedAtMillis: Long
 )
 
+data class MixerPreset(
+    val id: String,
+    val name: String,
+    val summary: String,
+    val isBuiltIn: Boolean,
+    val channels: List<ChannelState>,
+    val fileName: String? = null
+)
+
 data class MixerUiState(
     val activeTab: DockTab = DockTab.MIXER,
     val selectedPadBank: Int = 0,
@@ -203,6 +212,9 @@ data class MixerUiState(
     val importStatus: ImportStatus = ImportStatus.Idle,
     val savedKits: List<SavedKitSummary> = emptyList(),
     val activeKitName: String = "Starter Kit",
+    val activePresetName: String = "Default",
+    val customPresets: List<MixerPreset> = emptyList(),
+    val showPresetSheet: Boolean = false,
     val controlKeys: List<ControlKeyConfig> = defaultControlKeys(),
     val webUrl: String = "https://m.youtube.com",
     val webNavSeq: Long = 0L,
@@ -219,12 +231,210 @@ data class MixerUiState(
 )
 
 fun defaultChannels(): List<ChannelState> = listOf(
-    ChannelState(id = ChannelId.MIC, faderDb = 0f, hpfEnabled = true, compEnabled = true, sendLevel = 0.25f),
+    ChannelState(id = ChannelId.MIC, faderDb = 0f, hpfEnabled = true, compEnabled = true, sendLevel = 0.35f),
     ChannelState(id = ChannelId.PADS, faderDb = 0f, compEnabled = false),
     ChannelState(id = ChannelId.BGM, faderDb = -6f, compEnabled = false),
     ChannelState(id = ChannelId.APP, faderDb = -12f, compEnabled = false),
-    ChannelState(id = ChannelId.FX_BUS, faderDb = -3f, reverbEnabled = true, reverbWet = 0.45f, compEnabled = false),
+    ChannelState(
+        id = ChannelId.FX_BUS,
+        faderDb = -3f,
+        reverbEnabled = true,
+        reverbRoom = 0.74f,
+        reverbDamp = 0.30f,
+        reverbWet = 0.75f,
+        compEnabled = false
+    ),
     ChannelState(id = ChannelId.MASTER, faderDb = 0f, compEnabled = false)
+)
+
+fun builtInMixerPresets(): List<MixerPreset> = listOf(
+    MixerPreset(
+        id = "live_talk",
+        name = "Live Talk / Podcast",
+        summary = "Vokal jernih, denoise & gate aktif, gema tipis",
+        isBuiltIn = true,
+        channels = listOf(
+            ChannelState(
+                id = ChannelId.MIC,
+                gainDb = 3f,
+                faderDb = 0f,
+                hpfEnabled = true,
+                hpfFreqHz = 95f,
+                eqLowDb = -1.5f,
+                eqMidDb = 2.0f,
+                eqHighDb = 2.5f,
+                denoiseEnabled = true,
+                denoiseAmount = 0.65f,
+                denoiseRangeDb = -20f,
+                gateEnabled = true,
+                gateThresholdDb = -46f,
+                compEnabled = true,
+                compThresholdDb = -18f,
+                compRatio = 3.2f,
+                compMakeupDb = 3f,
+                sendLevel = 0.14f
+            ),
+            ChannelState(id = ChannelId.PADS, faderDb = -2f, compEnabled = false),
+            ChannelState(id = ChannelId.BGM, faderDb = -10f, compEnabled = false),
+            ChannelState(id = ChannelId.APP, faderDb = -12f, compEnabled = false),
+            ChannelState(id = ChannelId.FX_BUS, faderDb = -6f, reverbEnabled = true, reverbRoom = 0.45f, reverbDamp = 0.48f, reverbWet = 0.65f, compEnabled = false),
+            ChannelState(id = ChannelId.MASTER, faderDb = 0f, compEnabled = false)
+        )
+    ),
+    MixerPreset(
+        id = "karaoke_hall",
+        name = "Karaoke / Vokal Hall",
+        summary = "Gema hall luas, delay halus, musik lebih maju",
+        isBuiltIn = true,
+        channels = listOf(
+            ChannelState(
+                id = ChannelId.MIC,
+                gainDb = 2f,
+                faderDb = 0f,
+                hpfEnabled = true,
+                hpfFreqHz = 85f,
+                eqLowDb = 1.5f,
+                eqMidDb = 1.5f,
+                eqHighDb = 3.5f,
+                compEnabled = true,
+                compThresholdDb = -16f,
+                compRatio = 3.5f,
+                compMakeupDb = 3.5f,
+                reverbEnabled = true,
+                reverbRoom = 0.68f,
+                reverbDamp = 0.30f,
+                reverbWet = 0.28f,
+                sendLevel = 0.62f
+            ),
+            ChannelState(id = ChannelId.PADS, faderDb = -2f, compEnabled = false),
+            ChannelState(id = ChannelId.BGM, faderDb = -3f, compEnabled = false),
+            ChannelState(id = ChannelId.APP, faderDb = -5f, compEnabled = false),
+            ChannelState(
+                id = ChannelId.FX_BUS,
+                faderDb = -1.5f,
+                reverbEnabled = true,
+                reverbRoom = 0.82f,
+                reverbDamp = 0.26f,
+                reverbWet = 0.86f,
+                delayEnabled = true,
+                delayTimeMs = 190f,
+                delayFeedback = 0.22f,
+                delayPingPong = true,
+                delayWet = 0.28f,
+                compEnabled = false
+            ),
+            ChannelState(id = ChannelId.MASTER, faderDb = 0f, compEnabled = false)
+        )
+    ),
+    MixerPreset(
+        id = "mc_host",
+        name = "MC / Host Live",
+        summary = "Vokal lantang, reverb ruang sedang, kompresor aktif",
+        isBuiltIn = true,
+        channels = listOf(
+            ChannelState(
+                id = ChannelId.MIC,
+                gainDb = 4f,
+                faderDb = 1f,
+                hpfEnabled = true,
+                hpfFreqHz = 100f,
+                eqLowDb = 0.5f,
+                eqMidDb = 3.0f,
+                eqHighDb = 2.0f,
+                gateEnabled = true,
+                gateThresholdDb = -44f,
+                compEnabled = true,
+                compThresholdDb = -15f,
+                compRatio = 4.0f,
+                compMakeupDb = 4f,
+                sendLevel = 0.32f
+            ),
+            ChannelState(id = ChannelId.PADS, faderDb = 0f, compEnabled = false),
+            ChannelState(id = ChannelId.BGM, faderDb = -8f, compEnabled = false),
+            ChannelState(id = ChannelId.APP, faderDb = -12f, compEnabled = false),
+            ChannelState(id = ChannelId.FX_BUS, faderDb = -3f, reverbEnabled = true, reverbRoom = 0.62f, reverbDamp = 0.36f, reverbWet = 0.72f, compEnabled = false),
+            ChannelState(id = ChannelId.MASTER, faderDb = 0f, compEnabled = false)
+        )
+    ),
+    MixerPreset(
+        id = "noisy_room",
+        name = "Ruangan Berisik (Kipas/AC)",
+        summary = "HPF 120Hz, denoise kuat & gate rapat, tanpa gema",
+        isBuiltIn = true,
+        channels = listOf(
+            ChannelState(
+                id = ChannelId.MIC,
+                gainDb = 2f,
+                faderDb = 0f,
+                hpfEnabled = true,
+                hpfFreqHz = 120f,
+                lpfEnabled = true,
+                lpfFreqHz = 12000f,
+                eqLowDb = -2.5f,
+                eqMidDb = 2.5f,
+                eqHighDb = 1.0f,
+                denoiseEnabled = true,
+                denoiseAmount = 0.90f,
+                denoiseRangeDb = -30f,
+                gateEnabled = true,
+                gateThresholdDb = -38f,
+                compEnabled = true,
+                compThresholdDb = -18f,
+                compRatio = 3.5f,
+                compMakeupDb = 3f,
+                sendLevel = 0.0f,
+                reverbEnabled = false,
+                delayEnabled = false
+            ),
+            ChannelState(id = ChannelId.PADS, faderDb = 0f, compEnabled = false),
+            ChannelState(id = ChannelId.BGM, faderDb = -8f, compEnabled = false),
+            ChannelState(id = ChannelId.APP, faderDb = -12f, compEnabled = false),
+            ChannelState(id = ChannelId.FX_BUS, faderDb = -6f, reverbEnabled = false, compEnabled = false),
+            ChannelState(id = ChannelId.MASTER, faderDb = 0f, compEnabled = false)
+        )
+    ),
+    MixerPreset(
+        id = "radio_warm",
+        name = "Radio / Bass Hangat",
+        summary = "Bass vokal tebal, kompresor mantap, gema dekat",
+        isBuiltIn = true,
+        channels = listOf(
+            ChannelState(
+                id = ChannelId.MIC,
+                gainDb = 2f,
+                faderDb = 0f,
+                hpfEnabled = true,
+                hpfFreqHz = 65f,
+                eqLowDb = 4.0f,
+                eqMidDb = -1.0f,
+                eqHighDb = 2.0f,
+                compEnabled = true,
+                compThresholdDb = -20f,
+                compRatio = 4.5f,
+                compMakeupDb = 4f,
+                sendLevel = 0.22f
+            ),
+            ChannelState(id = ChannelId.PADS, faderDb = 0f, compEnabled = false),
+            ChannelState(id = ChannelId.BGM, faderDb = -9f, compEnabled = false),
+            ChannelState(id = ChannelId.APP, faderDb = -12f, compEnabled = false),
+            ChannelState(id = ChannelId.FX_BUS, faderDb = -5f, reverbEnabled = true, reverbRoom = 0.42f, reverbDamp = 0.55f, reverbWet = 0.65f, compEnabled = false),
+            ChannelState(id = ChannelId.MASTER, faderDb = 0f, compEnabled = false)
+        )
+    ),
+    MixerPreset(
+        id = "studio_flat",
+        name = "Studio Flat (Reset Bersih)",
+        summary = "Semua EQ & efek rata tanpa warna tambahan",
+        isBuiltIn = true,
+        channels = listOf(
+            ChannelState(id = ChannelId.MIC, faderDb = 0f, hpfEnabled = false, compEnabled = false, sendLevel = 0f),
+            ChannelState(id = ChannelId.PADS, faderDb = 0f, compEnabled = false),
+            ChannelState(id = ChannelId.BGM, faderDb = 0f, compEnabled = false),
+            ChannelState(id = ChannelId.APP, faderDb = -6f, compEnabled = false),
+            ChannelState(id = ChannelId.FX_BUS, faderDb = 0f, reverbEnabled = false, compEnabled = false),
+            ChannelState(id = ChannelId.MASTER, faderDb = 0f, compEnabled = false)
+        )
+    )
 )
 
 fun defaultControlKeys(): List<ControlKeyConfig> = listOf(

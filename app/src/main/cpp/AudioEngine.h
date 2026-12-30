@@ -125,6 +125,9 @@ private:
     std::atomic<int32_t> sampleRate_{48000};
     std::atomic<int32_t> framesPerBurst_{192};
     std::atomic<int32_t> xrunCount_{0};
+    std::atomic<float> measuredLatencyMs_{0.0f};
+    std::atomic<bool> inputPrimed_{false};
+    int32_t latencyPollCounter_ = 0;
     int lastPreparedSampleRate_ = 0;
 
     std::array<ChannelStrip, kNumChannels> channels_;
@@ -135,7 +138,9 @@ private:
 
     // Pre-allocated audio callback scratch buffers (never reallocated in callback)
     std::array<float, kMaxChunkFrames> micMonoBuf_{};
+    std::array<float, kMaxChunkFrames> micDrainBuf_{};
     std::array<std::array<float, kMaxChunkFrames * 2>, 5> chBufs_{};
+    std::array<float, kMaxChunkFrames * 2> fxDelayBuf_{};
     std::array<float, kMaxChunkFrames * 2> masterBuf_{};
 };
 

@@ -10,6 +10,7 @@ import id.mixdeck.app.model.ChannelId
 import id.mixdeck.app.model.ChannelMeterData
 import id.mixdeck.app.model.DockTab
 import id.mixdeck.app.model.PadPlayMode
+import id.mixdeck.app.model.builtInMixerPresets
 import id.mixdeck.app.viewmodel.MixerViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -176,5 +177,32 @@ class MixerViewModelTest {
         assertEquals(DockTab.WEB, vm.uiState.value.activeTab)
         assertEquals("https://music.youtube.com", vm.uiState.value.webUrl)
         assertTrue(vm.uiState.value.statusNotice?.contains("not installed") == true)
+    }
+
+    @Test
+    fun builtInAndCustomPresetsUpdateChannelsAndPreservePads() {
+        vm.updatePadMeta(0, label = "MyHorn", mode = PadPlayMode.LOOP)
+        val karaoke = builtInMixerPresets().first { it.id == "karaoke_hall" }
+        vm.applyMixerPreset(karaoke)
+
+        assertEquals("Karaoke / Vokal Hall", vm.uiState.value.activePresetName)
+        assertEquals(0.82f, vm.uiState.value.channels[ChannelId.FX_BUS.index].reverbRoom, 0.01f)
+        assertTrue(vm.uiState.value.channels[ChannelId.FX_BUS.index].delayEnabled)
+        assertEquals("MyHorn", vm.uiState.value.pads[0].label)
+
+        vm.saveCurrentAsPreset("Live Ku")
+        val saved = vm.uiState.value.customPresets.firstOrNull { it.name == "Live Ku" }
+        assertTrue(saved != null)
+
+        val noisy = builtInMixerPresets().first { it.id == "noisy_room" }
+        vm.applyMixerPreset(noisy)
+        assertTrue(vm.uiState.value.channels[ChannelId.MIC.index].denoiseEnabled)
+
+        vm.applyMixerPreset(saved!!)
+        assertEquals("Live Ku", vm.uiState.value.activePresetName)
+        assertTrue(vm.uiState.value.channels[ChannelId.FX_BUS.index].delayEnabled)
+
+        vm.deleteCustomPreset(saved.fileName!!)
+        assertFalse(vm.uiState.value.customPresets.any { it.name == "Live Ku" })
     }
 }

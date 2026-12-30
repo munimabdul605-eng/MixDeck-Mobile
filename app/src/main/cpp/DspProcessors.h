@@ -377,17 +377,37 @@ public:
 };
 
 /**
- * Pre-allocated Freeverb-style Stereo Reverb (4 comb + 2 allpass per channel).
+ * Pre-allocated Early-Reflections + 8-Comb + 4-Unitary-Allpass Stereo Reverb
+ * with 180Hz wet-path HPF and wet-only FX Bus mode (zero callback allocations).
  */
 class StereoReverb {
 public:
+    static constexpr int kErBufSize = 2048; // ~42ms @ 48kHz
+
     void prepare(float sampleRate) {
-        float scale = std::max(8000.0f, sampleRate) / 44100.0f;
-        const int combLens[4] = {1116, 1188, 1277, 1356};
-        const int apLens[2] = {556, 441};
+        sampleRate_ = std::max(8000.0f, sampleRate);
+        float scale = sampleRate_ / 44100.0f;
+        const int combLens[8] = {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
+        const int apLens[4] = {556, 441, 341, 225};
         const int stereoSpread = 23;
 
-        for (int c = 0; c < 4; ++c) {
+        erBufL_.assign(kErBufSize, 0.0f);
+        erBufR_.assign(kErBufSize, 0.0f);
+        erWriteIdx_ = 0;
+
+        const float erMsL[6] = {3.7f, 7.3f, 11.9f, 16.3f, 21.1f, 26.8f};
+        const float erMsR[6] = {4.3f, 8.1f, 12.7f, 17.9f, 22.7f, 28.3f};
+        for (int t = 0; t < 6; ++t) {
+            erTapSamplesL_[t] = std::max(1, std::min(kErBufSize - 2, static_cast<int>(erMsL[t] * 0.001f * sampleRate_)));
+            erTapSamplesR_[t] = std::max(1, std::min(kErBufSize - 2, static_cast<int>(erMsR[t] * 0.001f * sampleRate_)));
+        }
+
+        // 1-pole 180Hz DC/low-mud block on wet path
+        wetHpAlpha_ = std::exp(-2.0f * kPi * 180.0f / sampleRate_);
+        wetHpPrevInL_ = wetHpPrevInR_ = 0.0f;
+        wetHpOutL_ = wetHpOutR_ = 0.0f;
+
+        for (int c = 0; c < 8; ++c) {
             int lenL = std::max(64, static_cast<int>(combLens[c] * scale));
             int lenR = std::max(64, static_cast<int>((combLens[c] + stereoSpread) * scale));
             combBufL_[c].assign(lenL, 0.0f);
@@ -397,7 +417,7 @@ public:
             combFilterL_[c] = 0.0f;
             combFilterR_[c] = 0.0f;
         }
-        for (int a = 0; a < 2; ++a) {
+        for (int a = 0; a < 4; ++a) {
             int lenL = std::max(32, static_cast<int>(apLens[a] * scale));
             int lenR = std::max(32, static_cast<int>((apLens[a] + stereoSpread) * scale));
             apBufL_[a].assign(lenL, 0.0f);
@@ -405,6 +425,14 @@ public:
             apIdxL_[a] = 0;
             apIdxR_[a] = 0;
         }
+    }
+
+    void setWetOnly(bool wetOnly) {
+        wetOnly_ = wetOnly;
+    }
+
+    bool isEnabled() const {
+        return enabled_ && wetMix_ > 0.001f;
     }
 
     void setParams(bool enabled, float roomSize, float damping, float wetMix) {
@@ -415,22 +443,43 @@ public:
     }
 
     inline void processStereo(float* interleaved, int32_t numFrames) {
-        if (!enabled_ || wetMix_ <= 0.001f || combBufL_[0].empty()) return;
+        if (combBufL_[0].empty() || erBufL_.empty()) return;
+        if (!enabled_ || wetMix_ <= 0.001f) {
+            if (wetOnly_) {
+                std::fill(interleaved, interleaved + numFrames * 2, 0.0f);
+            }
+            return;
+        }
 
-        float feedback = 0.65f + roomSize_ * 0.31f;
-        float damp1 = damping_ * 0.45f;
+        const float erGains[6] = {0.42f, -0.34f, 0.27f, -0.22f, 0.17f, -0.13f};
+        float feedback = 0.72f + roomSize_ * 0.245f; // 0.73..0.955 (< 1.0)
+        float damp1 = damping_ * 0.55f;
         float damp2 = 1.0f - damp1;
-        float dryMix = 1.0f - wetMix_ * 0.4f;
+        float dryGain = std::cos(wetMix_ * kPi * 0.5f);
+        float wetGain = std::sin(wetMix_ * kPi * 0.5f) * 1.15f;
 
         for (int32_t i = 0; i < numFrames; ++i) {
             float inL = interleaved[i * 2];
             float inR = interleaved[i * 2 + 1];
-            float mono = (inL + inR) * 0.25f;
+            float mono = (inL + inR) * 0.5f;
 
+            // Early reflections (3.7ms - 28.3ms stereo density)
+            erBufL_[erWriteIdx_] = sanitizeSample(inL);
+            erBufR_[erWriteIdx_] = sanitizeSample(inR);
+            float erL = 0.0f;
+            float erR = 0.0f;
+            for (int t = 0; t < 6; ++t) {
+                int rL = (erWriteIdx_ - erTapSamplesL_[t] + kErBufSize) & (kErBufSize - 1);
+                int rR = (erWriteIdx_ - erTapSamplesR_[t] + kErBufSize) & (kErBufSize - 1);
+                erL += erBufL_[rL] * erGains[t];
+                erR += erBufR_[rR] * erGains[t];
+            }
+            erWriteIdx_ = (erWriteIdx_ + 1) & (kErBufSize - 1);
+
+            // Late tail: 8 parallel damped combs
             float outL = 0.0f;
             float outR = 0.0f;
-
-            for (int c = 0; c < 4; ++c) {
+            for (int c = 0; c < 8; ++c) {
                 auto& bL = combBufL_[c];
                 int idxL = combIdxL_[c];
                 float yL = bL[idxL];
@@ -448,45 +497,76 @@ public:
                 outR += yR;
             }
 
-            for (int a = 0; a < 2; ++a) {
+            // 4 Unitary Schroeder allpass diffusers
+            for (int a = 0; a < 4; ++a) {
                 auto& aL = apBufL_[a];
                 int iL = apIdxL_[a];
-                float bufOutL = aL[iL];
-                float nextL = -outL + bufOutL;
-                aL[iL] = sanitizeSample(outL + bufOutL * 0.5f);
+                float dL = aL[iL];
+                float vL = outL + 0.5f * dL;
+                outL = dL - 0.5f * vL;
+                aL[iL] = sanitizeSample(vL);
                 apIdxL_[a] = (iL + 1) % static_cast<int>(aL.size());
-                outL = nextL;
 
                 auto& aR = apBufR_[a];
                 int iR = apIdxR_[a];
-                float bufOutR = aR[iR];
-                float nextR = -outR + bufOutR;
-                aR[iR] = sanitizeSample(outR + bufOutR * 0.5f);
+                float dR = aR[iR];
+                float vR = outR + 0.5f * dR;
+                outR = dR - 0.5f * vR;
+                aR[iR] = sanitizeSample(vR);
                 apIdxR_[a] = (iR + 1) % static_cast<int>(aR.size());
-                outR = nextR;
             }
 
-            interleaved[i * 2] = sanitizeSample(inL * dryMix + outL * wetMix_ * 0.35f);
-            interleaved[i * 2 + 1] = sanitizeSample(inR * dryMix + outR * wetMix_ * 0.35f);
+            float rawWetL = erL * 0.38f + outL * 0.26f;
+            float rawWetR = erR * 0.38f + outR * 0.26f;
+
+            // 180Hz high-pass on wet signal to keep vocal reverb clean and non-muddy
+            float hpL = wetHpAlpha_ * (wetHpOutL_ + rawWetL - wetHpPrevInL_);
+            wetHpPrevInL_ = rawWetL;
+            wetHpOutL_ = sanitizeSample(hpL);
+
+            float hpR = wetHpAlpha_ * (wetHpOutR_ + rawWetR - wetHpPrevInR_);
+            wetHpPrevInR_ = rawWetR;
+            wetHpOutR_ = sanitizeSample(hpR);
+
+            float wetL = (std::fabs(hpL) > 1.2f) ? std::tanh(hpL) * 1.2f : hpL;
+            float wetR = (std::fabs(hpR) > 1.2f) ? std::tanh(hpR) * 1.2f : hpR;
+
+            if (wetOnly_) {
+                interleaved[i * 2] = sanitizeSample(wetL * wetMix_ * 1.35f);
+                interleaved[i * 2 + 1] = sanitizeSample(wetR * wetMix_ * 1.35f);
+            } else {
+                interleaved[i * 2] = sanitizeSample(inL * dryGain + wetL * wetGain);
+                interleaved[i * 2 + 1] = sanitizeSample(inR * dryGain + wetR * wetGain);
+            }
         }
     }
 
 private:
+    float sampleRate_ = 48000.0f;
     bool enabled_ = false;
-    float roomSize_ = 0.55f;
-    float damping_ = 0.45f;
-    float wetMix_ = 0.25f;
+    bool wetOnly_ = false;
+    float roomSize_ = 0.68f;
+    float damping_ = 0.35f;
+    float wetMix_ = 0.36f;
 
-    std::array<std::vector<float>, 4> combBufL_, combBufR_;
-    std::array<int, 4> combIdxL_{}, combIdxR_{};
-    std::array<float, 4> combFilterL_{}, combFilterR_{};
+    std::vector<float> erBufL_, erBufR_;
+    std::array<int, 6> erTapSamplesL_{}, erTapSamplesR_{};
+    int erWriteIdx_ = 0;
 
-    std::array<std::vector<float>, 2> apBufL_, apBufR_;
-    std::array<int, 2> apIdxL_{}, apIdxR_{};
+    float wetHpAlpha_ = 0.976f;
+    float wetHpPrevInL_ = 0.0f, wetHpPrevInR_ = 0.0f;
+    float wetHpOutL_ = 0.0f, wetHpOutR_ = 0.0f;
+
+    std::array<std::vector<float>, 8> combBufL_, combBufR_;
+    std::array<int, 8> combIdxL_{}, combIdxR_{};
+    std::array<float, 8> combFilterL_{}, combFilterR_{};
+
+    std::array<std::vector<float>, 4> apBufL_, apBufR_;
+    std::array<int, 4> apIdxL_{}, apIdxR_{};
 };
 
 /**
- * Pre-allocated Stereo Delay with optional Ping-Pong cross-feedback.
+ * Pre-allocated Stereo Delay with optional Ping-Pong cross-feedback and wet-only FX Bus mode.
  */
 class StereoDelay {
 public:
@@ -499,6 +579,14 @@ public:
         writeIdx_ = 0;
     }
 
+    void setWetOnly(bool wetOnly) {
+        wetOnly_ = wetOnly;
+    }
+
+    bool isEnabled() const {
+        return enabled_ && wetMix_ > 0.001f;
+    }
+
     void setParams(bool enabled, float timeMs, float feedback, bool pingPong, float wetMix) {
         enabled_ = enabled;
         timeMs_ = clampFloat(timeMs, 30.0f, 1000.0f);
@@ -508,7 +596,13 @@ public:
     }
 
     inline void processStereo(float* interleaved, int32_t numFrames) {
-        if (!enabled_ || wetMix_ <= 0.001f || bufL_.empty()) return;
+        if (bufL_.empty()) return;
+        if (!enabled_ || wetMix_ <= 0.001f) {
+            if (wetOnly_) {
+                std::fill(interleaved, interleaved + numFrames * 2, 0.0f);
+            }
+            return;
+        }
 
         int delaySamples = static_cast<int>((timeMs_ * 0.001f) * sampleRate_);
         delaySamples = std::max(1, std::min(delaySamples, kMaxDelaySamples - 2));
@@ -531,8 +625,13 @@ public:
                 bufR_[writeIdx_] = sanitizeSample(inR + dR * feedback_);
             }
 
-            interleaved[i * 2] = sanitizeSample(inL + dL * wetMix_);
-            interleaved[i * 2 + 1] = sanitizeSample(inR + dR * wetMix_);
+            if (wetOnly_) {
+                interleaved[i * 2] = sanitizeSample(dL * wetMix_);
+                interleaved[i * 2 + 1] = sanitizeSample(dR * wetMix_);
+            } else {
+                interleaved[i * 2] = sanitizeSample(inL + dL * wetMix_);
+                interleaved[i * 2 + 1] = sanitizeSample(inR + dR * wetMix_);
+            }
 
             writeIdx_ = (writeIdx_ + 1) % kMaxDelaySamples;
         }
@@ -541,6 +640,7 @@ public:
 private:
     float sampleRate_ = 48000.0f;
     bool enabled_ = false;
+    bool wetOnly_ = false;
     float timeMs_ = 280.0f;
     float feedback_ = 0.35f;
     bool pingPong_ = true;

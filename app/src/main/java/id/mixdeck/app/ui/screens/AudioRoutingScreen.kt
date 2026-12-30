@@ -62,7 +62,8 @@ fun AudioRoutingScreen(
     onRefreshDevices: () -> Unit,
     onSelectInput: (Int) -> Unit,
     onSelectOutput: (Int) -> Unit,
-    onOpenKitManager: () -> Unit
+    onOpenKitManager: () -> Unit,
+    onOpenPresets: () -> Unit
 ) {
     val cfg = LocalConfiguration.current
     val isWide = cfg.screenWidthDp >= 600
@@ -84,7 +85,7 @@ fun AudioRoutingScreen(
             ) {
                 EngineAndMicCard(state, onRequestMicPermission, onToggleEngine, onToggleMicMonitor)
                 AppCaptureRoutingCard(state, onToggleAppCapture, onDismissCaptureError, onOpenExternalMusicApp, onSendMediaKey)
-                KitsShortcutCard(state, onOpenKitManager)
+                KitsShortcutCard(state, onOpenKitManager, onOpenPresets)
             }
 
             Column(
@@ -109,7 +110,7 @@ fun AudioRoutingScreen(
             EngineAndMicCard(state, onRequestMicPermission, onToggleEngine, onToggleMicMonitor)
             AppCaptureRoutingCard(state, onToggleAppCapture, onDismissCaptureError, onOpenExternalMusicApp, onSendMediaKey)
             DeviceRoutingCard(state, onRefreshDevices, onSelectInput, onSelectOutput)
-            KitsShortcutCard(state, onOpenKitManager)
+            KitsShortcutCard(state, onOpenKitManager, onOpenPresets)
         }
     }
 }
@@ -401,7 +402,8 @@ private fun DeviceRoutingCard(
 @Composable
 private fun KitsShortcutCard(
     state: MixerUiState,
-    onOpenKitManager: () -> Unit
+    onOpenKitManager: () -> Unit,
+    onOpenPresets: () -> Unit
 ) {
     Surface(
         color = MixDeckColors.ChassisSurface,
@@ -417,24 +419,38 @@ private fun KitsShortcutCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Active Kit: ${state.activeKitName}", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Kit: ${state.activeKitName} | Preset: ${state.activePresetName}", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    text = "${state.savedKits.size} saved custom kits on device",
-                    fontSize = 12.sp,
+                    text = "${state.savedKits.size} kits, ${state.customPresets.size} custom presets saved",
+                    fontSize = 11.sp,
                     color = MixDeckColors.TextSecondary
                 )
             }
-            Button(
-                onClick = onOpenKitManager,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MixDeckColors.StripSurface,
-                    contentColor = MixDeckColors.TextPrimary
-                ),
-                border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.height(44.dp)
-            ) {
-                Text("Manage Kits", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            Spacer(Modifier.width(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(
+                    onClick = onOpenPresets,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MixDeckColors.AccentAmber,
+                        contentColor = MixDeckColors.ConsoleGround
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(44.dp)
+                ) {
+                    Text("Presets", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+                Button(
+                    onClick = onOpenKitManager,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MixDeckColors.StripSurface,
+                        contentColor = MixDeckColors.TextPrimary
+                    ),
+                    border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(44.dp)
+                ) {
+                    Text("Kits", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
             }
         }
     }

@@ -71,6 +71,7 @@ fun ChannelFxSheet(
     channel: ChannelState,
     meter: ChannelMeterData,
     initialTab: FxTab,
+    onOpenPresets: () -> Unit,
     onDismiss: () -> Unit,
     onStartDenoiseLearn: () -> Unit,
     onUpdate: ((ChannelState) -> ChannelState) -> Unit
@@ -131,8 +132,28 @@ fun ChannelFxSheet(
                         style = TabularReadoutStyle.copy(color = MixDeckColors.TextSecondary)
                     )
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close DSP sheet", tint = MixDeckColors.TextPrimary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Button(
+                        onClick = onOpenPresets,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MixDeckColors.StripSurface,
+                            contentColor = MixDeckColors.AccentAmber
+                        ),
+                        border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .height(if (isShortLandscape) 34.dp else 40.dp)
+                            .testTag("btn_fx_open_presets")
+                    ) {
+                        Text("Presets", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close DSP sheet", tint = MixDeckColors.TextPrimary)
+                    }
                 }
             }
 

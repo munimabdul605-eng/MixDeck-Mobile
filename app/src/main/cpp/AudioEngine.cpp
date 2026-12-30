@@ -19,7 +19,8 @@ void AudioEngine::prepareDsp(int sampleRate) {
     if (clampedSr == lastPreparedSampleRate_) return;
     lastPreparedSampleRate_ = clampedSr;
     float sr = static_cast<float>(clampedSr);
-    for (auto& ch : channels_) {
+    for (int c = 0; c < kNumChannels; ++c) {
+        auto& ch = channels_[c];
         ch.eq.prepare(sr);
         ch.denoiser.prepare(sr);
         ch.gate.prepare(sr);
@@ -27,6 +28,9 @@ void AudioEngine::prepareDsp(int sampleRate) {
         ch.reverb.prepare(sr);
         ch.delay.prepare(sr);
         ch.meter.prepare(sr);
+        bool wetOnly = (c == kChFxBus);
+        ch.reverb.setWetOnly(wetOnly);
+        ch.delay.setWetOnly(wetOnly);
     }
     sampleEngine_.prepare(clampedSr);
 }
@@ -73,7 +77,7 @@ bool AudioEngine::openStreamsLocked() {
     oboe::AudioStreamBuilder outBuilder;
     outBuilder.setDirection(oboe::Direction::Output)
         ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-        ->setSharingMode(oboe::SharingMode::Shared)
+        ->setSharingMode(oboe::SharingMode::Exclusive)
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(oboe::ChannelCount::Stereo)
         ->setDataCallback(this)
@@ -89,16 +93,24 @@ bool AudioEngine::openStreamsLocked() {
     }
 
     int32_t actualSr = outStream_->getSampleRate();
-    int32_t burst = outStream_->getFramesPerBurst();
+    int32_t burst = std::max(32, outStream_->getFramesPerBurst());
+    int32_t cap = std::max(burst, outStream_->getBufferCapacityInFrames());
+    int32_t targetBuf = std::min(cap, std::max(burst * 2, 128));
+    outStream_->setBufferSizeInFrames(targetBuf);
     sampleRate_.store(actualSr);
     framesPerBurst_.store(burst);
+    measuredLatencyMs_.store(
+        (static_cast<float>(outStream_->getBufferSizeInFrames()) / static_cast<float>(actualSr)) * 1000.0f);
     prepareDsp(actualSr);
+
+    inputPrimed_.store(false);
+    latencyPollCounter_ = 0;
 
     if (micPermissionGranted_.load()) {
         oboe::AudioStreamBuilder inBuilder;
         inBuilder.setDirection(oboe::Direction::Input)
             ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-            ->setSharingMode(oboe::SharingMode::Shared)
+            ->setSharingMode(oboe::SharingMode::Exclusive)
             ->setFormat(oboe::AudioFormat::Float)
             ->setChannelCount(oboe::ChannelCount::Mono)
             ->setSampleRate(actualSr)
@@ -108,19 +120,22 @@ bool AudioEngine::openStreamsLocked() {
         int32_t inId = inputDeviceId_.load();
         if (inId > 0) inBuilder.setDeviceId(inId);
 
-        if (inBuilder.openStream(inStream_) == oboe::Result::OK && inStream_) {
-            if (inStream_->requestStart() != oboe::Result::OK) {
-                inStream_->close();
-                inStream_.reset();
-            }
-        } else {
+        if (inBuilder.openStream(inStream_) != oboe::Result::OK || !inStream_) {
             inStream_.reset();
         }
     }
 
+    // Start output BEFORE input so the input ring never fills a stale backlog before playback runs.
     if (outStream_->requestStart() != oboe::Result::OK) {
         closeStreamsLocked();
         return false;
+    }
+
+    if (inStream_) {
+        if (inStream_->requestStart() != oboe::Result::OK) {
+            inStream_->close();
+            inStream_.reset();
+        }
     }
 
     running_.store(true);
@@ -167,14 +182,33 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     if (oboeStream) {
         auto xruns = oboeStream->getXRunCount();
         if (xruns) xrunCount_.store(xruns.value());
+        if ((++latencyPollCounter_ & 15) == 0) {
+            auto lat = oboeStream->calculateLatencyMillis();
+            if (lat && lat.value() > 0.0) {
+                measuredLatencyMs_.store(static_cast<float>(lat.value()));
+            }
+        }
     }
     return oboe::DataCallbackResult::Continue;
 }
 
 void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
-    // 1. Capture Microphone (Channel 0)
+    // 1. Capture Microphone (Channel 0) and drain excess stale backlog if accumulated
     std::fill(micMonoBuf_.begin(), micMonoBuf_.begin() + numFrames, 0.0f);
     if (inStream_ && micPermissionGranted_.load()) {
+        auto avail = inStream_->getAvailableFrames();
+        bool firstPrime = !inputPrimed_.exchange(true);
+        if (avail && (firstPrime || avail.value() > numFrames * 2)) {
+            int32_t excess = avail.value() - numFrames;
+            int drains = 0;
+            while (excess > 0 && drains < 8) {
+                int32_t chunk = std::min(excess, kMaxChunkFrames);
+                auto d = inStream_->read(micDrainBuf_.data(), chunk, 0);
+                if (!d || d.value() <= 0) break;
+                excess -= d.value();
+                ++drains;
+            }
+        }
         auto res = inStream_->read(micMonoBuf_.data(), numFrames, 0);
         (void)res;
     }
@@ -268,8 +302,22 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
         fx.denoiser.processStereo(buf, numFrames);
         fx.gate.processStereo(buf, numFrames);
         fx.comp.processStereo(buf, numFrames);
-        fx.reverb.processStereo(buf, numFrames);
-        fx.delay.processStereo(buf, numFrames);
+        bool revOn = fx.reverb.isEnabled();
+        bool dlyOn = fx.delay.isEnabled();
+        if (revOn && dlyOn) {
+            std::memcpy(fxDelayBuf_.data(), buf, static_cast<size_t>(numFrames) * 2 * sizeof(float));
+            fx.reverb.processStereo(buf, numFrames);
+            fx.delay.processStereo(fxDelayBuf_.data(), numFrames);
+            for (int32_t i = 0; i < numFrames * 2; ++i) {
+                buf[i] = sanitizeSample(buf[i] + fxDelayBuf_[i]);
+            }
+        } else if (revOn) {
+            fx.reverb.processStereo(buf, numFrames);
+        } else if (dlyOn) {
+            fx.delay.processStereo(buf, numFrames);
+        } else {
+            std::fill(buf, buf + numFrames * 2, 0.0f);
+        }
 
         bool effMute = fx.mute.load() || (anySolo && !fx.solo.load());
         float faderLin = effMute ? 0.0f : dbToLinear(fx.faderDb.load());
@@ -429,10 +477,14 @@ void AudioEngine::fillTelemetry(float* out, int length) {
     }
     int sr = std::max(8000, sampleRate_.load());
     int burst = framesPerBurst_.load();
+    float estLat = measuredLatencyMs_.load();
+    if (estLat <= 0.01f) {
+        estLat = (static_cast<float>(burst) / static_cast<float>(sr)) * 1000.0f;
+    }
     out[54] = running_.load() ? 1.0f : 0.0f;
     out[55] = static_cast<float>(sr);
     out[56] = static_cast<float>(burst);
-    out[57] = (static_cast<float>(burst) / static_cast<float>(sr)) * 1000.0f;
+    out[57] = estLat;
     out[58] = static_cast<float>(xrunCount_.load());
     out[59] = bgmPlayer_.getPositionSec();
     out[60] = bgmPlayer_.getDurationSec();

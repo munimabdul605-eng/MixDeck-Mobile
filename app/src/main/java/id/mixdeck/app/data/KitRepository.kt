@@ -3,6 +3,7 @@ package id.mixdeck.app.data
 import id.mixdeck.app.model.ChannelId
 import id.mixdeck.app.model.ChannelState
 import id.mixdeck.app.model.ControlKeyConfig
+import id.mixdeck.app.model.MixerPreset
 import id.mixdeck.app.model.PadColorPreset
 import id.mixdeck.app.model.PadPlayMode
 import id.mixdeck.app.model.PadState
@@ -21,17 +22,20 @@ data class KitSnapshot(
     val channels: List<ChannelState>,
     val pads: List<PadState>,
     val controlKeys: List<ControlKeyConfig>,
-    val bookmarks: List<WebBookmark> = defaultBookmarks()
+    val bookmarks: List<WebBookmark> = defaultBookmarks(),
+    val activePresetName: String = "Default"
 )
 
 class KitRepository(private val rootDir: File) {
 
     private val kitsDir = File(rootDir, "kits")
+    private val presetsDir = File(rootDir, "presets")
     val samplesDir = File(rootDir, "samples")
     private val lastSessionFile = File(rootDir, "last_session.json")
 
     init {
         kitsDir.mkdirs()
+        presetsDir.mkdirs()
         samplesDir.mkdirs()
     }
 
@@ -96,13 +100,56 @@ class KitRepository(private val rootDir: File) {
         return f.exists() && f.delete()
     }
 
-    companion object {
-        fun encodeSnapshot(s: KitSnapshot): JSONObject {
-            val root = JSONObject()
-            root.put("kitName", s.kitName)
+    fun saveMixerPreset(name: String, summary: String, channels: List<ChannelState>): MixerPreset {
+        val cleanName = name.trim().ifEmpty { "Custom Preset" }
+        val safeSlug = cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "preset" }
+        val fileName = "${safeSlug}_${System.currentTimeMillis()}.json"
+        val outFile = File(presetsDir, fileName)
+        val obj = JSONObject().apply {
+            put("name", cleanName)
+            put("summary", summary)
+            put("channels", encodeChannels(channels))
+        }
+        outFile.writeText(obj.toString(2))
+        return MixerPreset(
+            id = fileName.removeSuffix(".json"),
+            name = cleanName,
+            summary = summary,
+            isBuiltIn = false,
+            channels = channels,
+            fileName = fileName
+        )
+    }
 
+    fun listMixerPresets(): List<MixerPreset> {
+        val files = presetsDir.listFiles { f -> f.isFile && f.extension == "json" } ?: return emptyList()
+        return files.mapNotNull { file ->
+            runCatching {
+                val obj = JSONObject(file.readText())
+                val name = obj.optString("name", file.nameWithoutExtension)
+                val summary = obj.optString("summary", "Preset tersimpan")
+                val channels = decodeChannels(obj.optJSONArray("channels") ?: JSONArray())
+                MixerPreset(
+                    id = file.nameWithoutExtension,
+                    name = name,
+                    summary = summary,
+                    isBuiltIn = false,
+                    channels = channels,
+                    fileName = file.name
+                )
+            }.getOrNull()
+        }.sortedByDescending { File(presetsDir, it.fileName ?: "").lastModified() }
+    }
+
+    fun deleteMixerPreset(fileName: String): Boolean {
+        val f = File(presetsDir, fileName)
+        return f.exists() && f.delete()
+    }
+
+    companion object {
+        fun encodeChannels(channels: List<ChannelState>): JSONArray {
             val chArr = JSONArray()
-            s.channels.forEach { ch ->
+            channels.forEach { ch ->
                 chArr.put(JSONObject().apply {
                     put("id", ch.id.index)
                     put("channelName", ch.id.name)
@@ -143,49 +190,11 @@ class KitRepository(private val rootDir: File) {
                     put("delayWet", ch.delayWet.toDouble())
                 })
             }
-            root.put("channels", chArr)
-
-            val padArr = JSONArray()
-            s.pads.forEach { p ->
-                padArr.put(JSONObject().apply {
-                    put("index", p.index)
-                    put("label", p.label)
-                    put("colorId", p.colorId)
-                    put("volume", p.volume.toDouble())
-                    put("mode", p.mode.code)
-                    put("chokeGroup", p.chokeGroup)
-                    put("hasAudio", p.hasAudio)
-                    put("isBuiltInStarter", p.isBuiltInStarter)
-                    put("localFileName", p.localFileName ?: "")
-                    put("durationSec", p.durationSec.toDouble())
-                })
-            }
-            root.put("pads", padArr)
-
-            val keyArr = JSONArray()
-            s.controlKeys.forEach { k ->
-                keyArr.put(JSONObject().apply {
-                    put("id", k.id)
-                    put("label", k.label)
-                    put("colorId", k.colorId)
-                })
-            }
-            root.put("controlKeys", keyArr)
-
-            val bmArr = JSONArray()
-            s.bookmarks.forEach { b ->
-                bmArr.put(JSONObject().apply {
-                    put("title", b.title)
-                    put("url", b.url)
-                })
-            }
-            root.put("bookmarks", bmArr)
-            return root
+            return chArr
         }
 
-        fun decodeSnapshot(root: JSONObject): KitSnapshot {
+        fun decodeChannels(chArr: JSONArray): List<ChannelState> {
             val defaultsCh = defaultChannels().associateBy { it.id.index }.toMutableMap()
-            val chArr = root.optJSONArray("channels") ?: JSONArray()
             val isLegacy5Ch = chArr.length() == 5 && !chArr.optJSONObject(0).has("channelName")
             for (i in 0 until chArr.length()) {
                 val o = chArr.optJSONObject(i) ?: continue
@@ -241,6 +250,55 @@ class KitRepository(private val rootDir: File) {
                     delayWet = o.optDouble("delayWet", base.delayWet.toDouble()).toFloat()
                 )
             }
+            return ChannelId.entries.map { defaultsCh[it.index]!! }
+        }
+
+        fun encodeSnapshot(s: KitSnapshot): JSONObject {
+            val root = JSONObject()
+            root.put("kitName", s.kitName)
+            root.put("activePresetName", s.activePresetName)
+            root.put("channels", encodeChannels(s.channels))
+
+            val padArr = JSONArray()
+            s.pads.forEach { p ->
+                padArr.put(JSONObject().apply {
+                    put("index", p.index)
+                    put("label", p.label)
+                    put("colorId", p.colorId)
+                    put("volume", p.volume.toDouble())
+                    put("mode", p.mode.code)
+                    put("chokeGroup", p.chokeGroup)
+                    put("hasAudio", p.hasAudio)
+                    put("isBuiltInStarter", p.isBuiltInStarter)
+                    put("localFileName", p.localFileName ?: "")
+                    put("durationSec", p.durationSec.toDouble())
+                })
+            }
+            root.put("pads", padArr)
+
+            val keyArr = JSONArray()
+            s.controlKeys.forEach { k ->
+                keyArr.put(JSONObject().apply {
+                    put("id", k.id)
+                    put("label", k.label)
+                    put("colorId", k.colorId)
+                })
+            }
+            root.put("controlKeys", keyArr)
+
+            val bmArr = JSONArray()
+            s.bookmarks.forEach { b ->
+                bmArr.put(JSONObject().apply {
+                    put("title", b.title)
+                    put("url", b.url)
+                })
+            }
+            root.put("bookmarks", bmArr)
+            return root
+        }
+
+        fun decodeSnapshot(root: JSONObject): KitSnapshot {
+            val channels = decodeChannels(root.optJSONArray("channels") ?: JSONArray())
 
             val pads = defaultPads().toMutableList()
             val padArr = root.optJSONArray("pads") ?: JSONArray()
@@ -293,10 +351,11 @@ class KitRepository(private val rootDir: File) {
 
             return KitSnapshot(
                 kitName = root.optString("kitName", "Custom Kit"),
-                channels = ChannelId.entries.map { defaultsCh[it.index]!! },
+                channels = channels,
                 pads = pads,
                 controlKeys = keys,
-                bookmarks = bookmarks
+                bookmarks = bookmarks,
+                activePresetName = root.optString("activePresetName", "Default")
             )
         }
     }

@@ -224,6 +224,98 @@ int main() {
         assert(rmsOf(dst) < 1e-6f);
     }
 
+    // 11. Studio StereoReverb: immediate early reflections + lush tail + max-room stability
+    {
+        StereoReverb rev;
+        rev.prepare(kSr);
+        rev.setParams(true, 0.72f, 0.32f, 0.45f);
+        std::vector<float> impulse(24000 * 2, 0.0f);
+        impulse[0] = impulse[1] = 0.85f;
+        rev.processStereo(impulse.data(), 24000);
+
+        float earlyEnergy = 0.0f;
+        for (int f = 140; f <= 300; ++f) {
+            earlyEnergy += std::fabs(impulse[f * 2]) + std::fabs(impulse[f * 2 + 1]);
+        }
+        float lateEnergy = 0.0f;
+        for (int f = 1500; f < 24000; ++f) {
+            lateEnergy += std::fabs(impulse[f * 2]) + std::fabs(impulse[f * 2 + 1]);
+        }
+        assert(earlyEnergy > 0.02f);
+        assert(lateEnergy > 20.0f);
+        assert(rmsOf(impulse) > 0.004f);
+
+        // Realistic 50ms vocal syllable must sustain strong lush wet tail
+        rev.prepare(kSr);
+        rev.setWetOnly(true);
+        rev.setParams(true, 0.74f, 0.30f, 0.75f);
+        std::vector<float> syllable(24000 * 2, 0.0f);
+        for (int f = 0; f < 2400; ++f) {
+            float v = 0.6f * std::sin(2.0f * kPi * 300.0f * f / kSr);
+            syllable[f * 2] = syllable[f * 2 + 1] = v;
+        }
+        rev.processStereo(syllable.data(), 24000);
+        std::vector<float> afterSyllable(syllable.begin() + 3000 * 2, syllable.end());
+        assert(rmsOf(afterSyllable) > 0.08f);
+
+        rev.setWetOnly(false);
+        rev.setParams(true, 0.96f, 0.05f, 1.0f);
+        std::vector<float> burst(48000 * 2, 0.0f);
+        for (int f = 0; f < 4000; ++f) {
+            float v = 0.75f * std::sin(2.0f * kPi * 320.0f * f / kSr);
+            burst[f * 2] = burst[f * 2 + 1] = v;
+        }
+        rev.processStereo(burst.data(), 48000);
+        for (float v : burst) {
+            assert(std::isfinite(v));
+            assert(std::fabs(v) < 3.0f);
+        }
+    }
+
+    // 12. FX Bus wetOnly mode: zero dry bleed at frame 0, silent when disabled, rich wet tail when enabled
+    {
+        StereoReverb busRev;
+        busRev.prepare(kSr);
+        busRev.setWetOnly(true);
+        busRev.setParams(true, 0.74f, 0.30f, 0.75f);
+
+        std::vector<float> imp(4096 * 2, 0.0f);
+        imp[0] = imp[1] = 0.9f;
+        busRev.processStereo(imp.data(), 4096);
+        assert(std::fabs(imp[0]) < 1e-6f);
+        assert(std::fabs(imp[1]) < 1e-6f);
+        assert(rmsOf(imp) > 0.008f);
+
+        busRev.setParams(false, 0.74f, 0.30f, 0.75f);
+        std::vector<float> offBuf(512 * 2, 0.5f);
+        busRev.processStereo(offBuf.data(), 512);
+        assert(rmsOf(offBuf) < 1e-6f);
+
+        StereoDelay busDly;
+        busDly.prepare(kSr);
+        busDly.setWetOnly(true);
+        busDly.setParams(true, 100.0f, 0.35f, true, 0.5f);
+        std::vector<float> dlyImp(9600 * 2, 0.0f);
+        dlyImp[0] = dlyImp[1] = 0.8f;
+        busDly.processStereo(dlyImp.data(), 9600);
+        assert(std::fabs(dlyImp[0]) < 1e-6f);
+        assert(std::fabs(dlyImp[4800 * 2]) > 0.2f);
+    }
+
+    // 13. StereoReverb multi-sample-rate stability (44.1 kHz & 48 kHz)
+    for (int sr : {44100, 48000}) {
+        StereoReverb revSr;
+        revSr.prepare(static_cast<float>(sr));
+        revSr.setParams(true, 0.80f, 0.25f, 0.60f);
+        std::vector<float> tone(sr * 2, 0.0f);
+        for (int i = 0; i < sr / 4; ++i) {
+            float v = 0.6f * std::sin(2.0f * kPi * 523.25f * i / sr);
+            tone[i * 2] = tone[i * 2 + 1] = v;
+        }
+        revSr.processStereo(tone.data(), sr);
+        assert(rmsOf(tone) > 0.04f);
+    }
+
     std::cout << "MixDeck C++ DSP self-test PASSED" << std::endl;
     return 0;
 }

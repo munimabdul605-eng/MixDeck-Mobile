@@ -63,6 +63,7 @@ fun MixerScreen(
     state: MixerUiState,
     onUpdateChannel: (ChannelId, (ChannelState) -> ChannelState) -> Unit,
     onOpenChannelFx: (ChannelId, FxTab) -> Unit,
+    onOpenPresets: () -> Unit,
     onToggleMicMonitor: () -> Unit,
     onToggleAppCapture: () -> Unit,
     onResetClips: () -> Unit,
@@ -94,10 +95,12 @@ fun MixerScreen(
     ) {
         BgmTransportBar(
             bgm = state.bgm,
+            activePresetName = state.activePresetName,
             importStatus = state.importStatus,
             isShortLandscape = isShortLandscape,
             micMonitorEnabled = state.micMonitorEnabled,
             appCaptureRunning = state.appCaptureRunning,
+            onOpenPresets = onOpenPresets,
             onToggleMicMonitor = onToggleMicMonitor,
             onToggleAppCapture = onToggleAppCapture,
             onPickBgmFile = onPickBgmFile,
@@ -192,10 +195,12 @@ fun MixerScreen(
 @Composable
 private fun BgmTransportBar(
     bgm: BgmState,
+    activePresetName: String,
     importStatus: ImportStatus,
     isShortLandscape: Boolean,
     micMonitorEnabled: Boolean,
     appCaptureRunning: Boolean,
+    onOpenPresets: () -> Unit,
     onToggleMicMonitor: () -> Unit,
     onToggleAppCapture: () -> Unit,
     onPickBgmFile: () -> Unit,
@@ -285,6 +290,25 @@ private fun BgmTransportBar(
                     onClick = onToggleLoop,
                     minHeight = btnHeight
                 )
+
+                Button(
+                    onClick = onOpenPresets,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (activePresetName != "Default") MixDeckColors.AccentAmber else MixDeckColors.StripSurface,
+                        contentColor = if (activePresetName != "Default") MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (activePresetName != "Default") MixDeckColors.AccentAmber else MixDeckColors.ControlBorder
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 7.dp),
+                    modifier = Modifier
+                        .height(btnHeight)
+                        .testTag("btn_open_presets")
+                ) {
+                    Text("Preset", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
 
                 Button(
                     onClick = onTogglePlay,

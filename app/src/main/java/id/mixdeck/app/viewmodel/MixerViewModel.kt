@@ -23,6 +23,7 @@ import id.mixdeck.app.model.DockTab
 import id.mixdeck.app.model.EngineTelemetry
 import id.mixdeck.app.model.FxTab
 import id.mixdeck.app.model.ImportStatus
+import id.mixdeck.app.model.MixerPreset
 import id.mixdeck.app.model.MixerUiState
 import id.mixdeck.app.model.PadColorPreset
 import id.mixdeck.app.model.PadPlayMode
@@ -84,6 +85,7 @@ class MixerViewModel internal constructor(
         val ctx = getApplication<Application>()
         val saved = repo.loadLastSession()
         val kits = repo.listKits()
+        val presets = repo.listMixerPresets()
         _uiState.update { state ->
             state.copy(
                 channels = saved?.channels ?: defaultChannels(),
@@ -91,7 +93,9 @@ class MixerViewModel internal constructor(
                 controlKeys = saved?.controlKeys ?: defaultControlKeys(),
                 bookmarks = saved?.bookmarks ?: defaultBookmarks(),
                 activeKitName = saved?.kitName ?: "Starter Kit",
-                savedKits = kits
+                activePresetName = saved?.activePresetName ?: "Default",
+                savedKits = kits,
+                customPresets = presets
             )
         }
         refreshAudioDevices()
@@ -258,6 +262,58 @@ class MixerViewModel internal constructor(
 
     fun setShowKitManager(show: Boolean) {
         _uiState.update { it.copy(showKitManager = show, savedKits = repo.listKits()) }
+    }
+
+    fun setShowPresetSheet(show: Boolean) {
+        _uiState.update { it.copy(showPresetSheet = show, customPresets = repo.listMixerPresets()) }
+    }
+
+    fun applyMixerPreset(preset: MixerPreset) {
+        val mapped = preset.channels.associateBy { it.id }
+        val normalized = ChannelId.entries.map { id ->
+            mapped[id] ?: ChannelState(id)
+        }
+        _uiState.update { st ->
+            st.copy(
+                channels = normalized,
+                activePresetName = preset.name,
+                showPresetSheet = false,
+                bgm = st.bgm.copy(ducked = false),
+                statusNotice = "Preset aktif: ${preset.name}"
+            )
+        }
+        syncAllToNative()
+        persistCurrentSession()
+    }
+
+    fun saveCurrentAsPreset(name: String) {
+        val st = _uiState.value
+        val mic = st.channels[ChannelId.MIC.index]
+        val fx = st.channels[ChannelId.FX_BUS.index]
+        val summary = buildString {
+            append("MIC ")
+            if (mic.denoiseEnabled) append("Denoise ")
+            if (mic.compEnabled) append("Comp ")
+            if (fx.reverbEnabled || mic.reverbEnabled) append("Reverb ")
+            if (fx.delayEnabled || mic.delayEnabled) append("Delay")
+            if (length <= 4) append("Custom Mix")
+        }.trim()
+        val saved = repo.saveMixerPreset(name, summary, st.channels)
+        _uiState.update {
+            it.copy(
+                activePresetName = saved.name,
+                customPresets = repo.listMixerPresets(),
+                statusNotice = "Preset disimpan: ${saved.name}"
+            )
+        }
+        persistCurrentSession()
+    }
+
+    fun deleteCustomPreset(fileName: String) {
+        repo.deleteMixerPreset(fileName)
+        _uiState.update {
+            it.copy(customPresets = repo.listMixerPresets())
+        }
     }
 
     fun clearStatusNotice() {
@@ -637,7 +693,7 @@ class MixerViewModel internal constructor(
 
     fun saveCurrentKit(name: String) {
         val st = _uiState.value
-        val snapshot = KitSnapshot(name, st.channels, st.pads, st.controlKeys, st.bookmarks)
+        val snapshot = KitSnapshot(name, st.channels, st.pads, st.controlKeys, st.bookmarks, st.activePresetName)
         repo.saveKit(name, snapshot)
         _uiState.update {
             it.copy(
@@ -678,6 +734,7 @@ class MixerViewModel internal constructor(
                 controlKeys = defaultControlKeys(),
                 bookmarks = defaultBookmarks(),
                 activeKitName = "Starter Kit",
+                activePresetName = "Default",
                 showKitManager = false
             )
         }
@@ -733,7 +790,9 @@ class MixerViewModel internal constructor(
 
     private fun persistCurrentSession() {
         val st = _uiState.value
-        repo.saveLastSession(KitSnapshot(st.activeKitName, st.channels, st.pads, st.controlKeys, st.bookmarks))
+        repo.saveLastSession(
+            KitSnapshot(st.activeKitName, st.channels, st.pads, st.controlKeys, st.bookmarks, st.activePresetName)
+        )
     }
 
     override fun onCleared() {
