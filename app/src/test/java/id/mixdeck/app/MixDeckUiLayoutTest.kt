@@ -3,6 +3,7 @@ package id.mixdeck.app
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -10,8 +11,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
@@ -135,14 +136,14 @@ class MixDeckUiLayoutTest {
         assertTrue("fader_MASTER clipped right: ${faderMaster.right}", faderMaster.right.value <= screenW + 1f)
 
         // Click Channel header -> open ChannelFxSheet -> verify Input, EQ, Dyn (Denoise Learn), FX -> close
-        composeRule.onNodeWithTag("strip_header_MIC").performClick()
-        composeRule.onNodeWithTag("fx_tab_DYN").performClick()
-        composeRule.onNodeWithTag("btn_denoise_learn").assertDisplayedWithDebug("btn_denoise_learn").performClick()
+        composeRule.onNodeWithTag("strip_header_MIC").tapVerified("strip_header_MIC")
+        composeRule.onNodeWithTag("fx_tab_DYN").tapVerified("fx_tab_DYN")
+        composeRule.onNodeWithTag("btn_denoise_learn").tapVerified("btn_denoise_learn")
         assertTrue(getEvents().contains("learn_MIC"))
-        composeRule.onNodeWithTag("fx_tab_EQ").performClick()
-        composeRule.onNodeWithTag("fx_tab_FX").performClick()
+        composeRule.onNodeWithTag("fx_tab_EQ").tapVerified("fx_tab_EQ")
+        composeRule.onNodeWithTag("fx_tab_FX").tapVerified("fx_tab_FX")
         composeRule.onNodeWithText("Insert Reverb").assertDisplayedWithDebug("Insert Reverb")
-        composeRule.onNodeWithTag("fx_tab_INPUT").performClick()
+        composeRule.onNodeWithTag("fx_tab_INPUT").tapVerified("fx_tab_INPUT")
         // Close sheet via content description
         composeRule.runOnIdle {
             assertTrue(getState().editingChannelFx?.first == ChannelId.MIC)
@@ -151,7 +152,7 @@ class MixDeckUiLayoutTest {
         composeRule.onNodeWithContentDescriptionCompat("Close DSP sheet")
 
         // 2. Sample Pads Screen checks (16 pads in viewport)
-        composeRule.onNodeWithTag("dock_PADS").performClick()
+        composeRule.onNodeWithTag("dock_PADS").tapVerified("dock_PADS")
         for (i in 0 until 16) {
             val pb = composeRule.onNodeWithTag("pad_$i").getUnclippedBoundsInRoot()
             assertTrue("pad_$i right=${pb.right} > $screenW", pb.right.value <= screenW + 1f)
@@ -165,13 +166,13 @@ class MixDeckUiLayoutTest {
             composeRule.onNodeWithTag("btn_kit_manager").assertIsDisplayed()
             composeRule.onNodeWithTag("btn_pad_stop_all").assertIsDisplayed()
         }
-        composeRule.onNodeWithTag("btn_pad_edit").performClick()
-        composeRule.onNodeWithTag("pad_0").performClick()
+        composeRule.onNodeWithTag("btn_pad_edit").tapVerified("btn_pad_edit")
+        composeRule.onNodeWithTag("pad_0").tapVerified("pad_0")
         composeRule.onNodeWithText("Pad 1 Settings").assertDisplayedWithDebug("Pad 1 Settings")
         composeRule.onNodeWithContentDescriptionCompat("Close pad editor")
 
         // 3. Easy Mode checks (Control Keys + Faders + BGM Title + Quick Pads + Web switch)
-        composeRule.onNodeWithTag("dock_EASY").performClick()
+        composeRule.onNodeWithTag("dock_EASY").tapVerified("dock_EASY")
         val easyMic = composeRule.onNodeWithTag("easy_fader_MIC").getUnclippedBoundsInRoot()
         assertTrue("easy_fader_MIC height=${easyMic.height} < $minFaderH", easyMic.height.value >= minFaderH - 5f)
         val easyBgmTitle = composeRule.onNodeWithTag("easy_bgm_title").getUnclippedBoundsInRoot()
@@ -183,39 +184,46 @@ class MixDeckUiLayoutTest {
             assertTrue("control_key_$id width=${kb.width} too small", kb.width.value >= 60f)
             assertTrue("control_key_$id right=${kb.right} > $screenW", kb.right.value <= screenW + 1f)
         }
-        composeRule.onNodeWithTag("control_key_duck_bgm").performClick()
+        composeRule.onNodeWithTag("control_key_duck_bgm").tapVerified("control_key_duck_bgm")
         assertTrue(getEvents().contains("key_duck_bgm"))
 
-        composeRule.onNodeWithTag("btn_easy_mode_switch").performClick()
-        composeRule.onNodeWithTag("easy_web_player").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_easy_mode_switch").tapVerified("btn_easy_mode_switch")
+        composeRule.onNodeWithTag("easy_web_player").assertDisplayedWithDebug("easy_web_player")
 
         // 4. Web Player Screen checks
-        composeRule.onNodeWithTag("dock_WEB").performClick()
+        composeRule.onNodeWithTag("dock_WEB").tapVerified("dock_WEB")
         val webInput = composeRule.onNodeWithTag("web_url_input").assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue("web_url_input width=${webInput.width} < 120", webInput.width.value >= 120f)
         assertTrue("web_url_input overflow: ${webInput.right}", webInput.right.value <= screenW + 1f)
-        val mediaPlay = composeRule.onNodeWithTag("btn_media_play_pause").assertIsDisplayed()
+        val mediaPlay = composeRule.onNodeWithTag("btn_media_play_pause").assertDisplayedWithDebug("btn_media_play_pause")
         assertTrue("btn_media_play_pause overflow", mediaPlay.getUnclippedBoundsInRoot().right.value <= screenW + 1f)
-        mediaPlay.performClick()
-        val ymusicBtn = composeRule.onNodeWithTag("btn_launch_ymusic").assertIsDisplayed()
+        mediaPlay.tapVerified("btn_media_play_pause")
+        val ymusicBtn = composeRule.onNodeWithTag("btn_launch_ymusic").assertDisplayedWithDebug("btn_launch_ymusic")
         assertTrue("btn_launch_ymusic overflow", ymusicBtn.getUnclippedBoundsInRoot().right.value <= screenW + 1f)
-        ymusicBtn.performClick()
+        ymusicBtn.tapVerified("btn_launch_ymusic")
         assertTrue(getEvents().contains("launch_ymusic"))
-        composeRule.onNodeWithTag("btn_web_capture").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("btn_web_capture").tapVerified("btn_web_capture")
         assertTrue(getState().appCaptureRunning)
         composeRule.onNodeWithTag("web_player_surface").assertIsDisplayed()
 
         // 5. Meter Suite Screen checks
-        composeRule.onNodeWithTag("dock_METER").performClick()
+        composeRule.onNodeWithTag("dock_METER").tapVerified("dock_METER")
         composeRule.onNodeWithTag("meter_stopped_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Master Output Meter").assertIsDisplayed()
         composeRule.onNodeWithText("Channel Bus Levels").performScrollTo().assertIsDisplayed()
 
         // 6. Audio Routing Screen checks
-        composeRule.onNodeWithTag("dock_AUDIO").performClick()
+        composeRule.onNodeWithTag("dock_AUDIO").tapVerified("dock_AUDIO")
         composeRule.onNodeWithText("Oboe Audio Engine").assertIsDisplayed()
         composeRule.onNodeWithTag("card_app_capture").assertIsDisplayed()
         composeRule.onNodeWithTag("usb_empty_notice").performScrollTo().assertIsDisplayed()
+    }
+
+    private fun SemanticsNodeInteraction.tapVerified(label: String): SemanticsNodeInteraction {
+        assertDisplayedWithDebug(label)
+        performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        return this
     }
 
     private fun SemanticsNodeInteraction.assertDisplayedWithDebug(label: String): SemanticsNodeInteraction {
@@ -234,23 +242,23 @@ class MixDeckUiLayoutTest {
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onNodeWithContentDescriptionCompat(desc: String) {
-        onNode(androidx.compose.ui.test.hasContentDescription(desc)).performClick()
+        onNode(androidx.compose.ui.test.hasContentDescription(desc)).tapVerified(desc)
     }
 
     @Test
-    @Config(sdk = [34], qualifiers = "w360dp-h780dp-mdpi")
+    @Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
     fun portraitMobile_360x780_AllScreensAndControlsFit() {
         assertShellAndAllScreens(screenW = 360f, screenH = 780f, minFaderH = 140f, minPadH = 60f)
     }
 
     @Test
-    @Config(sdk = [34], qualifiers = "w320dp-h640dp-mdpi")
+    @Config(sdk = [34], qualifiers = "w320dp-h640dp-xhdpi")
     fun compactMobile_320x640_AllScreensAndControlsFit() {
         assertShellAndAllScreens(screenW = 320f, screenH = 640f, minFaderH = 100f, minPadH = 56f)
     }
 
     @Test
-    @Config(sdk = [34], qualifiers = "w800dp-h360dp-land-mdpi")
+    @Config(sdk = [34], qualifiers = "w800dp-h360dp-land-xhdpi")
     fun landscapeMobile_800x360_FadersPadsAndEasyModeFitCleanly() {
         assertShellAndAllScreens(screenW = 800f, screenH = 360f, minFaderH = 85f, minPadH = 44f)
     }
