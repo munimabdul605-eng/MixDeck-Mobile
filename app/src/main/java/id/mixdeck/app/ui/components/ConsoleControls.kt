@@ -80,7 +80,7 @@ fun TopConsoleBar(
 
     val barPadV = if (isShortLandscape) 3.dp else 6.dp
     val barPadH = if (isCompactPhone) 8.dp else 12.dp
-    val btnHeight = if (isShortLandscape) 36.dp else 44.dp
+    val btnHeight = if (isShortLandscape) 38.dp else 44.dp
     val btnPadH = if (isCompactPhone) 8.dp else 10.dp
 
     Surface(
@@ -252,7 +252,7 @@ fun PersistentBottomDock(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(38.dp)
+                            .fillMaxHeight()
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (selected) MixDeckColors.StripSurface else Color.Transparent)
                             .clickable { onSelectTab(tab) }
@@ -424,15 +424,6 @@ fun VerticalFaderAndMeter(
     var heightPx by remember { mutableStateOf(1f) }
     val faderPos = MixerMath.dbToFaderPos(faderDb)
 
-    val faderMod = Modifier
-        .weight(1f)
-        .fillMaxHeight()
-        .defaultMinSize(minWidth = 44.dp)
-        .clip(RoundedCornerShape(6.dp))
-        .background(MixDeckColors.MeterTrackBg)
-        .border(1.dp, MixDeckColors.ControlBorder, RoundedCornerShape(6.dp))
-        .let { if (faderTestTag != null) it.testTag(faderTestTag) else it }
-
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -442,7 +433,14 @@ fun VerticalFaderAndMeter(
     ) {
         // Vertical Studio Fader Track
         Box(
-            modifier = faderMod
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .defaultMinSize(minWidth = 44.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MixDeckColors.MeterTrackBg)
+                .border(1.dp, MixDeckColors.ControlBorder, RoundedCornerShape(6.dp))
+                .let { if (faderTestTag != null) it.testTag(faderTestTag) else it }
                 .onSizeChanged { heightPx = it.height.toFloat().coerceAtLeast(1f) }
                 .pointerInput(Unit) {
                     detectTapGestures(

@@ -94,6 +94,10 @@ fun MixerScreen(
             bgm = state.bgm,
             importStatus = state.importStatus,
             isShortLandscape = isShortLandscape,
+            micMonitorEnabled = state.micMonitorEnabled,
+            appCaptureRunning = state.appCaptureRunning,
+            onToggleMicMonitor = onToggleMicMonitor,
+            onToggleAppCapture = onToggleAppCapture,
             onPickBgmFile = onPickBgmFile,
             onTogglePlay = onToggleBgmPlay,
             onToggleLoop = onToggleBgmLoop,
@@ -188,6 +192,10 @@ private fun BgmTransportBar(
     bgm: BgmState,
     importStatus: ImportStatus,
     isShortLandscape: Boolean,
+    micMonitorEnabled: Boolean,
+    appCaptureRunning: Boolean,
+    onToggleMicMonitor: () -> Unit,
+    onToggleAppCapture: () -> Unit,
     onPickBgmFile: () -> Unit,
     onTogglePlay: () -> Unit,
     onToggleLoop: () -> Unit,
@@ -237,12 +245,30 @@ private fun BgmTransportBar(
                     modifier = Modifier.weight(1f)
                 )
 
-                if (isShortLandscape && bgm.hasTrack) {
-                    Text(
-                        text = "${MixerMath.formatTimeSec(bgm.positionSec)}/${MixerMath.formatTimeSec(bgm.durationSec)}",
-                        style = TabularReadoutStyle.copy(fontSize = 11.sp, color = MixDeckColors.TextSecondary),
-                        maxLines = 1,
-                        softWrap = false
+                if (isShortLandscape) {
+                    if (bgm.hasTrack) {
+                        Text(
+                            text = "${MixerMath.formatTimeSec(bgm.positionSec)}/${MixerMath.formatTimeSec(bgm.durationSec)}",
+                            style = TabularReadoutStyle.copy(fontSize = 11.sp, color = MixDeckColors.TextSecondary),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    TactileToggleButton(
+                        label = if (micMonitorEnabled) "MON" else "NO MON",
+                        active = micMonitorEnabled,
+                        activeBg = MixDeckColors.SoloCyan,
+                        activeFg = MixDeckColors.ConsoleGround,
+                        onClick = onToggleMicMonitor,
+                        minHeight = btnHeight
+                    )
+                    TactileToggleButton(
+                        label = if (appCaptureRunning) "CAP ON" else "CAP",
+                        active = appCaptureRunning,
+                        activeBg = MixDeckColors.MeterGreen,
+                        activeFg = MixDeckColors.ConsoleGround,
+                        onClick = onToggleAppCapture,
+                        minHeight = btnHeight
                     )
                 }
 

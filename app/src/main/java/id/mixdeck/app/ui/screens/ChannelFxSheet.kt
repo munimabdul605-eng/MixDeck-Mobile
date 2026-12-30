@@ -61,7 +61,6 @@ import kotlin.math.exp
 fun ChannelFxSheet(
     channel: ChannelState,
     meter: ChannelMeterData,
-    denoiseLearnProgress: Float,
     initialTab: FxTab,
     onDismiss: () -> Unit,
     onStartDenoiseLearn: () -> Unit,
@@ -135,7 +134,7 @@ fun ChannelFxSheet(
                 when (activeTab) {
                     FxTab.INPUT -> InputTabContent(channel, onUpdate)
                     FxTab.EQ -> EqTabContent(channel, isShortLandscape, onUpdate)
-                    FxTab.DYN -> DynamicsTabContent(channel, meter, denoiseLearnProgress, onStartDenoiseLearn, onUpdate)
+                    FxTab.DYN -> DynamicsTabContent(channel, meter, onStartDenoiseLearn, onUpdate)
                     FxTab.FX -> TimeFxTabContent(channel, onUpdate)
                 }
             }
@@ -329,10 +328,10 @@ private fun EqCurveCanvas(ch: ChannelState, heightDp: Int) {
 private fun DynamicsTabContent(
     ch: ChannelState,
     meter: ChannelMeterData,
-    denoiseLearnProgress: Float,
     onStartDenoiseLearn: () -> Unit,
     onUpdate: ((ChannelState) -> ChannelState) -> Unit
 ) {
+    val denoiseLearnProgress = meter.denoiseLearnProgress
     // Voice Denoise (Zero-Latency Multi-Band + Learn Room Noise)
     SectionToggleHeader("Voice Denoise (Zero-Latency)", ch.denoiseEnabled) { checked ->
         onUpdate { it.copy(denoiseEnabled = checked) }

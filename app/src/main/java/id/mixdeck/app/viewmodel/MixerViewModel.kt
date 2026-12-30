@@ -56,7 +56,7 @@ class MixerViewModel internal constructor(
 
     private var telemetryJob: Job? = null
     private var deviceCallback: AudioDeviceCallback? = null
-    private val telemetryBuffer = FloatArray(57)
+    private val telemetryBuffer = FloatArray(63)
 
     init {
         observeAppCaptureState()
@@ -145,6 +145,7 @@ class MixerViewModel internal constructor(
         val ctx = getApplication<Application>()
         engine.stopEngine()
         MixerForegroundService.stop(ctx)
+        AppCaptureStateHolder.setCapturing(false)
         telemetryJob?.cancel()
         _uiState.update {
             it.copy(
@@ -167,7 +168,7 @@ class MixerViewModel internal constructor(
                 engine.getTelemetry(telemetryBuffer)
                 val mask = engine.getActivePadsMask()
                 val channels = List(ChannelId.entries.size) { idx ->
-                    val base = idx * 8
+                    val base = idx * 9
                     ChannelMeterData(
                         peakL = telemetryBuffer[base + 0],
                         peakR = telemetryBuffer[base + 1],
@@ -176,18 +177,19 @@ class MixerViewModel internal constructor(
                         holdL = telemetryBuffer[base + 4],
                         holdR = telemetryBuffer[base + 5],
                         clipped = telemetryBuffer[base + 6] > 0.5f,
-                        compGrDb = telemetryBuffer[base + 7]
+                        compGrDb = telemetryBuffer[base + 7],
+                        denoiseLearnProgress = telemetryBuffer[base + 8]
                     )
                 }
-                val running = telemetryBuffer[48] > 0.5f
-                val sr = telemetryBuffer[49].toInt().coerceAtLeast(8000)
-                val burst = telemetryBuffer[50].toInt().coerceAtLeast(32)
-                val latMs = telemetryBuffer[51]
-                val xruns = telemetryBuffer[52].toInt()
-                val bgmPos = telemetryBuffer[53]
-                val bgmDur = telemetryBuffer[54]
-                val learnProg = telemetryBuffer[55]
-                val capActive = telemetryBuffer[56] > 0.5f
+                val running = telemetryBuffer[54] > 0.5f
+                val sr = telemetryBuffer[55].toInt().coerceAtLeast(8000)
+                val burst = telemetryBuffer[56].toInt().coerceAtLeast(32)
+                val latMs = telemetryBuffer[57]
+                val xruns = telemetryBuffer[58].toInt()
+                val bgmPos = telemetryBuffer[59]
+                val bgmDur = telemetryBuffer[60]
+                val bgmPlaying = telemetryBuffer[61] > 0.5f
+                val capActive = telemetryBuffer[62] > 0.5f
 
                 _uiState.update { st ->
                     st.copy(
@@ -199,13 +201,12 @@ class MixerViewModel internal constructor(
                             xrunCount = xruns,
                             channels = if (running) channels else List(ChannelId.entries.size) { ChannelMeterData() },
                             activePadsMask = if (running) mask else 0L,
-                            denoiseLearnProgress = learnProg,
                             appCaptureActive = capActive
                         ),
                         bgm = st.bgm.copy(
                             positionSec = bgmPos,
                             durationSec = if (bgmDur > 0f) bgmDur else st.bgm.durationSec,
-                            isPlaying = st.bgm.isPlaying && running && (bgmDur <= 0f || bgmPos < bgmDur || st.bgm.isLooping)
+                            isPlaying = running && bgmPlaying
                         )
                     )
                 }
@@ -295,7 +296,7 @@ class MixerViewModel internal constructor(
         } else {
             "https://m.youtube.com/results?search_query=${Uri.encode(trimmed)}"
         }
-        _uiState.update { it.copy(webUrl = normalized) }
+        _uiState.update { it.copy(webUrl = normalized, webNavSeq = it.webNavSeq + 1L) }
     }
 
     fun toggleWebDesktopMode() {

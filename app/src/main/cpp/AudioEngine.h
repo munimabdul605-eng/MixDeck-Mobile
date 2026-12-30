@@ -97,7 +97,7 @@ public:
     void pushAppCapturePcm(const float* pcm, size_t count);
     void clearAppCapture();
 
-    // Telemetry snapshot (packs 57 floats into caller array)
+    // Telemetry snapshot (packs 63 floats into caller array)
     void fillTelemetry(float* out, int length);
     uint64_t getActivePadsMask() const { return sampleEngine_.getActivePadsMask(); }
 
@@ -125,6 +125,7 @@ private:
     std::atomic<int32_t> sampleRate_{48000};
     std::atomic<int32_t> framesPerBurst_{192};
     std::atomic<int32_t> xrunCount_{0};
+    int lastPreparedSampleRate_ = 0;
 
     std::array<ChannelStrip, kNumChannels> channels_;
     SoftLimiter masterLimiter_;

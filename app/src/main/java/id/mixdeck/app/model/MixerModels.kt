@@ -158,7 +158,8 @@ data class ChannelMeterData(
     val holdL: Float = 0f,
     val holdR: Float = 0f,
     val clipped: Boolean = false,
-    val compGrDb: Float = 0f
+    val compGrDb: Float = 0f,
+    val denoiseLearnProgress: Float = -1f
 )
 
 data class EngineTelemetry(
@@ -169,7 +170,6 @@ data class EngineTelemetry(
     val xrunCount: Int = 0,
     val channels: List<ChannelMeterData> = List(6) { ChannelMeterData() },
     val activePadsMask: Long = 0L,
-    val denoiseLearnProgress: Float = -1f,
     val appCaptureActive: Boolean = false
 )
 
@@ -205,6 +205,7 @@ data class MixerUiState(
     val activeKitName: String = "Starter Kit",
     val controlKeys: List<ControlKeyConfig> = defaultControlKeys(),
     val webUrl: String = "https://m.youtube.com",
+    val webNavSeq: Long = 0L,
     val webDesktopMode: Boolean = false,
     val bookmarks: List<WebBookmark> = defaultBookmarks(),
     val easyShowWebPlayer: Boolean = false,

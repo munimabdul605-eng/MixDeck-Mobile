@@ -175,6 +175,11 @@ class MainActivity : ComponentActivity() {
             AppCaptureStateHolder.setError("App Capture requires Android 10 or newer. Use the built-in Web tab.")
             return
         }
+        if (!state.micPermissionGranted) {
+            checkAndRequestPermissions(forcePrompt = true)
+            AppCaptureStateHolder.setError("Allow Microphone permission first, then tap CAP again.")
+            return
+        }
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         projectionLauncher.launch(mpm.createScreenCaptureIntent())
     }
@@ -357,13 +362,20 @@ fun MixDeckAppContent(
                     )
                 }
 
-                state.statusNotice?.let { msg ->
+                val bannerNotice = state.statusNotice
+                    ?: if (state.activeTab != DockTab.WEB && state.activeTab != DockTab.AUDIO) state.appCaptureError else null
+                bannerNotice?.let { msg ->
                     Snackbar(
                         modifier = Modifier.padding(12.dp),
                         containerColor = MixDeckColors.StripSurface,
                         contentColor = MixDeckColors.TextPrimary,
                         action = {
-                            TextButton(onClick = onClearStatusNotice) {
+                            TextButton(
+                                onClick = {
+                                    onClearStatusNotice()
+                                    if (state.statusNotice == null) onDismissCaptureError()
+                                }
+                            ) {
                                 Text("OK", color = MixDeckColors.AccentAmber)
                             }
                         }
@@ -379,7 +391,6 @@ fun MixDeckAppContent(
                 ChannelFxSheet(
                     channel = ch,
                     meter = meter,
-                    denoiseLearnProgress = state.telemetry.denoiseLearnProgress,
                     initialTab = initialTab,
                     onDismiss = onCloseChannelFx,
                     onStartDenoiseLearn = { onStartDenoiseLearn(chId) },

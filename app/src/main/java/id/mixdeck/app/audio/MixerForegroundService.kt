@@ -50,7 +50,7 @@ class MixerForegroundService : Service() {
 
         fun stop(context: Context) {
             val intent = Intent(context, MixerForegroundService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
 
         fun startProjection(context: Context, resultCode: Int, data: Intent, sampleRate: Int) {
@@ -69,7 +69,7 @@ class MixerForegroundService : Service() {
 
         fun stopProjection(context: Context) {
             val intent = Intent(context, MixerForegroundService::class.java).setAction(ACTION_STOP_PROJECTION)
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
 
@@ -92,49 +92,87 @@ class MixerForegroundService : Service() {
             }
             ACTION_STOP_PROJECTION -> {
                 stopProjectionInternal()
-                promoteForeground(includeProjection = false)
-                return START_STICKY
+                return if (NativeAudioBridge.isRunning()) {
+                    promoteForegroundSafe(includeProjection = false)
+                    START_STICKY
+                } else {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    START_NOT_STICKY
+                }
             }
             ACTION_START_PROJECTION -> {
-                promoteForeground(includeProjection = true)
-                startProjectionInternal(intent)
+                val (valid, resultCode, data, sampleRate) = validateProjectionIntent(intent)
+                if (!valid || data == null) {
+                    return fallbackAfterProjectionFailure()
+                }
+                if (!promoteForegroundSafe(includeProjection = true)) {
+                    AppCaptureStateHolder.setError("App Capture foreground permission denied by Android.")
+                    return fallbackAfterProjectionFailure()
+                }
+                if (!startProjectionInternal(resultCode, data, sampleRate)) {
+                    return fallbackAfterProjectionFailure()
+                }
                 return START_STICKY
             }
             else -> {
-                promoteForeground(includeProjection = mediaProjection != null)
+                promoteForegroundSafe(includeProjection = mediaProjection != null)
                 return START_STICKY
             }
         }
     }
 
-    private fun promoteForeground(includeProjection: Boolean) {
-        createNotificationChannel()
-        val notification = buildNotification(capturing = includeProjection)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val hasMic = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-
-            var fgType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            if (hasMic) {
-                fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            }
-            if (includeProjection) {
-                fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            }
-            startForeground(NOTIF_ID, notification, fgType)
+    private fun fallbackAfterProjectionFailure(): Int {
+        return if (NativeAudioBridge.isRunning()) {
+            promoteForegroundSafe(includeProjection = false)
+            START_STICKY
         } else {
-            startForeground(NOTIF_ID, notification)
+            promoteForegroundSafe(includeProjection = false)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            START_NOT_STICKY
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private fun startProjectionInternal(intent: Intent) {
+    private fun promoteForegroundSafe(includeProjection: Boolean): Boolean {
+        return try {
+            createNotificationChannel()
+            val notification = buildNotification(capturing = includeProjection)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val hasMic = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+
+                var fgType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                if (hasMic) {
+                    fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                }
+                if (includeProjection) {
+                    fgType = fgType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                }
+                startForeground(NOTIF_ID, notification, fgType)
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private data class ProjectionParams(
+        val valid: Boolean,
+        val resultCode: Int,
+        val data: Intent?,
+        val sampleRate: Int
+    )
+
+    private fun validateProjectionIntent(intent: Intent): ProjectionParams {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             AppCaptureStateHolder.setError("App Capture requires Android 10 or newer. Built-in Web Player still works.")
-            return
+            return ProjectionParams(false, Activity.RESULT_CANCELED, null, 48000)
         }
         val hasMic = ContextCompat.checkSelfPermission(
             this,
@@ -142,7 +180,7 @@ class MixerForegroundService : Service() {
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasMic) {
             AppCaptureStateHolder.setError("Allow Microphone permission before starting App Audio Capture.")
-            return
+            return ProjectionParams(false, Activity.RESULT_CANCELED, null, 48000)
         }
 
         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
@@ -156,9 +194,14 @@ class MixerForegroundService : Service() {
 
         if (resultCode != Activity.RESULT_OK || data == null) {
             AppCaptureStateHolder.setError("App Capture permission was cancelled.")
-            return
+            return ProjectionParams(false, resultCode, data, sampleRate)
         }
+        return ProjectionParams(true, resultCode, data, sampleRate)
+    }
 
+    @SuppressLint("MissingPermission")
+    private fun startProjectionInternal(resultCode: Int, data: Intent, sampleRate: Int): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
         stopProjectionInternal()
 
         try {
@@ -166,12 +209,18 @@ class MixerForegroundService : Service() {
             val projection = mpm.getMediaProjection(resultCode, data)
             if (projection == null) {
                 AppCaptureStateHolder.setError("Unable to start MediaProjection session.")
-                return
+                return false
             }
 
             projection.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
                     stopProjectionInternal()
+                    if (NativeAudioBridge.isRunning()) {
+                        promoteForegroundSafe(includeProjection = false)
+                    } else {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
                 }
             }, null)
             mediaProjection = projection
@@ -182,30 +231,17 @@ class MixerForegroundService : Service() {
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 .build()
 
-            val audioFormat = AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                .setSampleRate(sampleRate)
-                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-                .build()
+            var useFloat = true
+            var record = buildCaptureRecord(captureConfig, sampleRate, AudioFormat.ENCODING_PCM_FLOAT)
+            if (record == null) {
+                useFloat = false
+                record = buildCaptureRecord(captureConfig, sampleRate, AudioFormat.ENCODING_PCM_16BIT)
+            }
 
-            val minBuf = AudioRecord.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_IN_STEREO,
-                AudioFormat.ENCODING_PCM_FLOAT
-            ).coerceAtLeast(4096)
-
-            val record = AudioRecord.Builder()
-                .setAudioFormat(audioFormat)
-                .setBufferSizeInBytes(minBuf * 2)
-                .setAudioPlaybackCaptureConfig(captureConfig)
-                .build()
-
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
-                record.release()
-                projection.stop()
-                mediaProjection = null
+            if (record == null) {
+                stopProjectionInternal()
                 AppCaptureStateHolder.setError("Failed to initialize App Capture audio stream.")
-                return
+                return false
             }
 
             captureRecord = record
@@ -215,19 +251,75 @@ class MixerForegroundService : Service() {
 
             captureThread = Thread({
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-                val buf = FloatArray(1024) // 512 stereo frames
-                while (captureRunning) {
-                    val read = record.read(buf, 0, buf.size, AudioRecord.READ_BLOCKING)
-                    if (read > 0) {
-                        NativeAudioBridge.pushAppCapturePcm(buf, read)
-                    } else if (read < 0) {
-                        break
+                if (useFloat) {
+                    val buf = FloatArray(1024)
+                    while (captureRunning) {
+                        val read = record.read(buf, 0, buf.size, AudioRecord.READ_BLOCKING)
+                        if (read > 0) {
+                            NativeAudioBridge.pushAppCapturePcm(buf, read)
+                        } else if (read < 0) {
+                            break
+                        }
+                    }
+                } else {
+                    val shortBuf = ShortArray(1024)
+                    val floatBuf = FloatArray(1024)
+                    val inv = 1f / 32768f
+                    while (captureRunning) {
+                        val read = record.read(shortBuf, 0, shortBuf.size, AudioRecord.READ_BLOCKING)
+                        if (read > 0) {
+                            for (i in 0 until read) {
+                                floatBuf[i] = shortBuf[i] * inv
+                            }
+                            NativeAudioBridge.pushAppCapturePcm(floatBuf, read)
+                        } else if (read < 0) {
+                            break
+                        }
                     }
                 }
             }, "MixDeck-AppCapture").apply { start() }
+            return true
         } catch (t: Throwable) {
             stopProjectionInternal()
             AppCaptureStateHolder.setError(t.message ?: "App Capture failed to start.")
+            return false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun buildCaptureRecord(
+        captureConfig: AudioPlaybackCaptureConfiguration,
+        sampleRate: Int,
+        encoding: Int
+    ): AudioRecord? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        return try {
+            val audioFormat = AudioFormat.Builder()
+                .setEncoding(encoding)
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                .build()
+
+            val minBuf = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_STEREO,
+                encoding
+            ).coerceAtLeast(4096)
+
+            val record = AudioRecord.Builder()
+                .setAudioFormat(audioFormat)
+                .setBufferSizeInBytes(minBuf * 2)
+                .setAudioPlaybackCaptureConfig(captureConfig)
+                .build()
+
+            if (record.state == AudioRecord.STATE_INITIALIZED) {
+                record
+            } else {
+                record.release()
+                null
+            }
+        } catch (_: Throwable) {
+            null
         }
     }
 
@@ -242,10 +334,11 @@ class MixerForegroundService : Service() {
             runCatching { r.release() }
         }
         captureRecord = null
-        mediaProjection?.let { p ->
+        val proj = mediaProjection
+        mediaProjection = null
+        proj?.let { p ->
             runCatching { p.stop() }
         }
-        mediaProjection = null
         NativeAudioBridge.clearAppCapture()
         AppCaptureStateHolder.setCapturing(false)
     }

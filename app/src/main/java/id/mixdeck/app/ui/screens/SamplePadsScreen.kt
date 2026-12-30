@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -139,7 +140,7 @@ fun SamplePadsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(38.dp)
-                        .testTag("btn_pad_edit")
+                        .testTag("btn_kit_manager")
                 ) {
                     Row(
                         modifier = Modifier
@@ -196,7 +197,7 @@ fun SamplePadsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(38.dp)
-                        .testTag("btn_pad_edit")
+                        .testTag("btn_pad_stop_all")
                 ) {
                     Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
@@ -657,25 +658,31 @@ fun PadEditorSheet(
             )
 
             Text("Pad Color", fontSize = 12.sp, color = MixDeckColors.TextSecondary, fontWeight = FontWeight.Medium)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                PadColorPreset.entries.forEach { preset ->
-                    val selected = pad.colorId == preset.id
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(preset.bgHex))
-                            .border(
-                                width = if (selected) 2.5.dp else 1.dp,
-                                color = if (selected) Color.White else MixDeckColors.ControlBorder,
-                                shape = RoundedCornerShape(6.dp)
+            val presets = PadColorPreset.entries
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                for (rowIdx in 0 until 2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (colIdx in 0 until 4) {
+                            val preset = presets[rowIdx * 4 + colIdx]
+                            val selected = pad.colorId == preset.id
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(preset.bgHex))
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color = if (selected) Color.White else MixDeckColors.ControlBorder,
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                    .clickable { onUpdateMeta(null, preset.id, null, null, null) }
                             )
-                            .clickable { onUpdateMeta(null, preset.id, null, null, null) }
-                    )
+                        }
+                    }
                 }
             }
 
@@ -728,6 +735,8 @@ fun KitManagerDialog(
     onDeleteKit: (String) -> Unit,
     onRestoreStarter: () -> Unit
 ) {
+    val cfg = LocalConfiguration.current
+    val isShortLandscape = cfg.screenHeightDp < 500
     var kitNameInput by remember { mutableStateOf(activeKitName) }
 
     AlertDialog(
@@ -800,7 +809,7 @@ fun KitManagerDialog(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(180.dp),
+                            .heightIn(max = if (isShortLandscape) 110.dp else 180.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(savedKits, key = { it.fileName }) { kit ->

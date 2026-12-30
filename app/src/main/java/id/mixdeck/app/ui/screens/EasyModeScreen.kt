@@ -170,10 +170,11 @@ fun EasyModeScreen(
                 if (state.easyShowWebPlayer) {
                     EmbeddedWebPlayer(
                         url = state.webUrl,
+                        navSeq = state.webNavSeq,
                         desktopMode = state.webDesktopMode,
                         webViewHolder = webViewHolder,
                         enableWebView = enableWebView,
-                        onUrlChanged = onNavigateWeb,
+                        onUrlChanged = {},
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -307,10 +308,11 @@ fun EasyModeScreen(
             if (state.easyShowWebPlayer) {
                 EmbeddedWebPlayer(
                     url = state.webUrl,
+                    navSeq = state.webNavSeq,
                     desktopMode = state.webDesktopMode,
                     webViewHolder = webViewHolder,
                     enableWebView = enableWebView,
-                    onUrlChanged = onNavigateWeb,
+                    onUrlChanged = {},
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(centerAreaHeight)
@@ -442,89 +444,188 @@ private fun EasyCenterDeck(
             modifier = Modifier.padding(if (landscape) 7.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(if (landscape) 6.dp else 8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                TactileToggleButton(
-                    label = if (state.easyShowWebPlayer) "Pads" else "Web",
-                    active = state.easyShowWebPlayer,
-                    activeBg = MixDeckColors.AccentAmber,
-                    activeFg = MixDeckColors.ConsoleGround,
-                    onClick = onToggleEasyWebPlayer,
-                    minHeight = btnHeight,
-                    modifier = Modifier.testTag("btn_easy_mode_switch")
-                )
-
-                TactileToggleButton(
-                    label = if (state.appCaptureRunning) "CAP ON" else "CAP",
-                    active = state.appCaptureRunning,
-                    activeBg = MixDeckColors.MeterGreen,
-                    activeFg = MixDeckColors.ConsoleGround,
-                    onClick = onToggleAppCapture,
-                    minHeight = btnHeight
-                )
-
-                Button(
-                    onClick = onPickBgmFile,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MixDeckColors.StripSurface,
-                        contentColor = MixDeckColors.TextPrimary
-                    ),
-                    border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.height(btnHeight)
+            if (landscape) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("BGM", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (state.bgm.hasTrack) state.bgm.trackName else "No BGM",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    TactileToggleButton(
+                        label = if (state.easyShowWebPlayer) "Pads" else "Web",
+                        active = state.easyShowWebPlayer,
+                        activeBg = MixDeckColors.AccentAmber,
+                        activeFg = MixDeckColors.ConsoleGround,
+                        onClick = onToggleEasyWebPlayer,
+                        minHeight = btnHeight,
+                        modifier = Modifier.testTag("btn_easy_mode_switch")
                     )
+
+                    TactileToggleButton(
+                        label = if (state.appCaptureRunning) "CAP ON" else "CAP",
+                        active = state.appCaptureRunning,
+                        activeBg = MixDeckColors.MeterGreen,
+                        activeFg = MixDeckColors.ConsoleGround,
+                        onClick = onToggleAppCapture,
+                        minHeight = btnHeight
+                    )
+
+                    Button(
+                        onClick = onPickBgmFile,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MixDeckColors.StripSurface,
+                            contentColor = MixDeckColors.TextPrimary
+                        ),
+                        border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.height(btnHeight)
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("BGM", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+
+                    Column(modifier = Modifier.weight(1f).testTag("easy_bgm_title")) {
+                        Text(
+                            text = if (state.bgm.hasTrack) state.bgm.trackName else "No BGM",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "M ${MixerMath.formatDb(MixerMath.linearToDb(maxOf(masterMeter.peakL, masterMeter.peakR)))} dB",
+                            style = TabularReadoutStyle.copy(fontSize = 10.sp, color = MixDeckColors.TextSecondary),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    StereoLedBar(
+                        peakL = masterMeter.peakL,
+                        peakR = masterMeter.peakR,
+                        holdL = masterMeter.holdL,
+                        holdR = masterMeter.holdR,
+                        modifier = Modifier
+                            .width(14.dp)
+                            .height(28.dp),
+                        segments = 10
+                    )
+
+                    Button(
+                        onClick = onToggleBgmPlay,
+                        enabled = state.bgm.hasTrack,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (state.bgm.isPlaying) MixDeckColors.AccentAmber else MixDeckColors.StripSurface,
+                            contentColor = if (state.bgm.isPlaying) MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary
+                        ),
+                        border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.height(btnHeight)
+                    ) {
+                        Icon(
+                            if (state.bgm.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = "Play/Pause BGM"
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TactileToggleButton(
+                        label = if (state.easyShowWebPlayer) "Pads" else "Web",
+                        active = state.easyShowWebPlayer,
+                        activeBg = MixDeckColors.AccentAmber,
+                        activeFg = MixDeckColors.ConsoleGround,
+                        onClick = onToggleEasyWebPlayer,
+                        minHeight = btnHeight,
+                        modifier = Modifier.testTag("btn_easy_mode_switch")
+                    )
+
+                    TactileToggleButton(
+                        label = if (state.appCaptureRunning) "CAP ON" else "CAP",
+                        active = state.appCaptureRunning,
+                        activeBg = MixDeckColors.MeterGreen,
+                        activeFg = MixDeckColors.ConsoleGround,
+                        onClick = onToggleAppCapture,
+                        minHeight = btnHeight
+                    )
+
+                    Spacer(Modifier.weight(1f))
+
                     Text(
                         text = "M ${MixerMath.formatDb(MixerMath.linearToDb(maxOf(masterMeter.peakL, masterMeter.peakR)))} dB",
-                        style = TabularReadoutStyle.copy(fontSize = 10.sp, color = MixDeckColors.TextSecondary),
+                        style = TabularReadoutStyle.copy(fontSize = 11.sp, color = MixDeckColors.TextSecondary),
                         maxLines = 1,
                         softWrap = false
                     )
+
+                    StereoLedBar(
+                        peakL = masterMeter.peakL,
+                        peakR = masterMeter.peakR,
+                        holdL = masterMeter.holdL,
+                        holdR = masterMeter.holdR,
+                        modifier = Modifier
+                            .width(14.dp)
+                            .height(34.dp),
+                        segments = 10
+                    )
                 }
 
-                StereoLedBar(
-                    peakL = masterMeter.peakL,
-                    peakR = masterMeter.peakR,
-                    holdL = masterMeter.holdL,
-                    holdR = masterMeter.holdR,
-                    modifier = Modifier
-                        .width(14.dp)
-                        .height(if (landscape) 28.dp else 34.dp),
-                    segments = 10
-                )
-
-                Button(
-                    onClick = onToggleBgmPlay,
-                    enabled = state.bgm.hasTrack,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (state.bgm.isPlaying) MixDeckColors.AccentAmber else MixDeckColors.StripSurface,
-                        contentColor = if (state.bgm.isPlaying) MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary
-                    ),
-                    border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.height(btnHeight)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        if (state.bgm.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = "Play/Pause BGM"
+                    Button(
+                        onClick = onPickBgmFile,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MixDeckColors.StripSurface,
+                            contentColor = MixDeckColors.TextPrimary
+                        ),
+                        border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.height(btnHeight)
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("BGM", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+
+                    Text(
+                        text = if (state.bgm.hasTrack) state.bgm.trackName else "No BGM loaded",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (state.bgm.hasTrack) MixDeckColors.TextPrimary else MixDeckColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("easy_bgm_title")
                     )
+
+                    Button(
+                        onClick = onToggleBgmPlay,
+                        enabled = state.bgm.hasTrack,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (state.bgm.isPlaying) MixDeckColors.AccentAmber else MixDeckColors.StripSurface,
+                            contentColor = if (state.bgm.isPlaying) MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary
+                        ),
+                        border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.height(btnHeight)
+                    ) {
+                        Icon(
+                            if (state.bgm.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = "Play/Pause BGM"
+                        )
+                    }
                 }
             }
 

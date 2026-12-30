@@ -15,7 +15,10 @@ AudioEngine::~AudioEngine() {
 }
 
 void AudioEngine::prepareDsp(int sampleRate) {
-    float sr = static_cast<float>(std::max(8000, sampleRate));
+    int clampedSr = std::max(8000, sampleRate);
+    if (clampedSr == lastPreparedSampleRate_) return;
+    lastPreparedSampleRate_ = clampedSr;
+    float sr = static_cast<float>(clampedSr);
     for (auto& ch : channels_) {
         ch.eq.prepare(sr);
         ch.denoiser.prepare(sr);
@@ -25,7 +28,7 @@ void AudioEngine::prepareDsp(int sampleRate) {
         ch.delay.prepare(sr);
         ch.meter.prepare(sr);
     }
-    sampleEngine_.prepare(sampleRate);
+    sampleEngine_.prepare(clampedSr);
 }
 
 bool AudioEngine::start() {
@@ -256,8 +259,10 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
         auto& fx = channels_[kChFxBus];
         float* buf = chBufs_[kChFxBus].data();
         float gainLin = dbToLinear(fx.gainDb.load());
+        float phase = fx.phaseInvert.load() ? -1.0f : 1.0f;
+        float preScale = gainLin * phase;
         for (int32_t i = 0; i < numFrames * 2; ++i) {
-            buf[i] = sanitizeSample(buf[i] * gainLin);
+            buf[i] = sanitizeSample(buf[i] * preScale);
         }
         fx.eq.processStereo(buf, numFrames);
         fx.denoiser.processStereo(buf, numFrames);
@@ -407,10 +412,10 @@ void AudioEngine::clearAppCapture() {
 }
 
 void AudioEngine::fillTelemetry(float* out, int length) {
-    // Expected layout: 6 channels * 8 floats = 48 floats, plus 9 global floats = 57 floats
-    if (!out || length < 57) return;
+    // Expected layout: 6 channels * 9 floats = 54 floats, plus 9 global floats = 63 floats
+    if (!out || length < 63) return;
     for (int c = 0; c < kNumChannels; ++c) {
-        int base = c * 8;
+        int base = c * 9;
         const auto& m = channels_[c].meter;
         out[base + 0] = m.getPeakL();
         out[base + 1] = m.getPeakR();
@@ -420,18 +425,19 @@ void AudioEngine::fillTelemetry(float* out, int length) {
         out[base + 5] = m.getHoldR();
         out[base + 6] = m.isClipped() ? 1.0f : 0.0f;
         out[base + 7] = channels_[c].comp.getLastGainReductionDb();
+        out[base + 8] = channels_[c].denoiser.getLearnProgress();
     }
     int sr = std::max(8000, sampleRate_.load());
     int burst = framesPerBurst_.load();
-    out[48] = running_.load() ? 1.0f : 0.0f;
-    out[49] = static_cast<float>(sr);
-    out[50] = static_cast<float>(burst);
-    out[51] = (static_cast<float>(burst) / static_cast<float>(sr)) * 1000.0f;
-    out[52] = static_cast<float>(xrunCount_.load());
-    out[53] = bgmPlayer_.getPositionSec();
-    out[54] = bgmPlayer_.getDurationSec();
-    out[55] = channels_[kChMic].denoiser.getLearnProgress();
-    out[56] = appCaptureRing_.isActive() ? 1.0f : 0.0f;
+    out[54] = running_.load() ? 1.0f : 0.0f;
+    out[55] = static_cast<float>(sr);
+    out[56] = static_cast<float>(burst);
+    out[57] = (static_cast<float>(burst) / static_cast<float>(sr)) * 1000.0f;
+    out[58] = static_cast<float>(xrunCount_.load());
+    out[59] = bgmPlayer_.getPositionSec();
+    out[60] = bgmPlayer_.getDurationSec();
+    out[61] = bgmPlayer_.isPlaying() ? 1.0f : 0.0f;
+    out[62] = appCaptureRing_.isActive() ? 1.0f : 0.0f;
 }
 
 } // namespace mixdeck

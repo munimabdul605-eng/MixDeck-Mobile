@@ -192,9 +192,9 @@ int main() {
         vd.processStereo(testNoise.data(), 4096);
         // Check last half after 65ms release settles
         std::vector<float> tailNoise(testNoise.begin() + 4096, testNoise.end());
-        assert(rmsOf(tailNoise) < inNoiseRms * 0.35f);
+        assert(rmsOf(tailNoise) < inNoiseRms * 0.30f);
 
-        // Process loud 650 Hz vocal tone -> should pass cleanly above 50% RMS
+        // Process loud 650 Hz vocal tone -> unity partition preserves near-unity level
         std::vector<float> vocal(4096 * 2);
         for (int i = 0; i < 4096; ++i) {
             float v = 0.5f * std::sin(2.0f * kPi * 650.0f * i / kSr);
@@ -203,7 +203,7 @@ int main() {
         float inVocalRms = rmsOf(vocal);
         vd.processStereo(vocal.data(), 4096);
         std::vector<float> tailVocal(vocal.begin() + 4096, vocal.end());
-        assert(rmsOf(tailVocal) > inVocalRms * 0.5f);
+        assert(rmsOf(tailVocal) > inVocalRms * 0.88f);
     }
 
     // 10. AppCaptureRingBuffer push/pop/active/clear

@@ -90,7 +90,7 @@ class MixDeckUiLayoutTest {
                 onToggleEasyWebPlayer = { state = state.copy(easyShowWebPlayer = !state.easyShowWebPlayer) },
                 onTriggerControlKey = { keyId -> events.add("key_$keyId") },
                 onCycleControlKeyColor = { keyId -> events.add("color_$keyId") },
-                onNavigateWeb = { url -> state = state.copy(webUrl = url) },
+                onNavigateWeb = { url -> state = state.copy(webUrl = url, webNavSeq = state.webNavSeq + 1L) },
                 onToggleWebDesktopMode = { state = state.copy(webDesktopMode = !state.webDesktopMode) },
                 onAddBookmark = { t, u -> events.add("bm_${t}_$u") },
                 onRemoveBookmark = {},
@@ -152,16 +152,23 @@ class MixDeckUiLayoutTest {
             assertTrue("pad_$i width=${pb.width} < 55", pb.width.value >= 55f)
         }
 
-        // Open Pad Editor on pad 0
+        // Open Pad Editor on pad 0 (also check landscape side-rail tags)
+        if (screenW >= 600f && screenH < 500f) {
+            composeRule.onNodeWithTag("btn_kit_manager").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_pad_stop_all").assertIsDisplayed()
+        }
         composeRule.onNodeWithTag("btn_pad_edit").performClick()
         composeRule.onNodeWithTag("pad_0").performClick()
         composeRule.onNodeWithText("Pad 1 Settings").assertIsDisplayed()
         composeRule.onNodeWithContentDescriptionCompat("Close pad editor")
 
-        // 3. Easy Mode checks (Control Keys + Faders + Quick Pads + Web switch)
+        // 3. Easy Mode checks (Control Keys + Faders + BGM Title + Quick Pads + Web switch)
         composeRule.onNodeWithTag("dock_EASY").performClick()
         val easyMic = composeRule.onNodeWithTag("easy_fader_MIC").getUnclippedBoundsInRoot()
         assertTrue("easy_fader_MIC height=${easyMic.height} < $minFaderH", easyMic.height.value >= minFaderH - 5f)
+        val easyBgmTitle = composeRule.onNodeWithTag("easy_bgm_title").getUnclippedBoundsInRoot()
+        assertTrue("easy_bgm_title width=${easyBgmTitle.width} < 100", easyBgmTitle.width.value >= 100f)
+        assertTrue("easy_bgm_title overflow: ${easyBgmTitle.right}", easyBgmTitle.right.value <= screenW + 1f)
 
         listOf("mic_reverb", "mic_gate", "duck_bgm", "mute_mic").forEach { id ->
             val kb = composeRule.onNodeWithTag("control_key_$id").getUnclippedBoundsInRoot()
@@ -176,7 +183,9 @@ class MixDeckUiLayoutTest {
 
         // 4. Web Player Screen checks
         composeRule.onNodeWithTag("dock_WEB").performClick()
-        composeRule.onNodeWithTag("web_url_input").assertIsDisplayed()
+        val webInput = composeRule.onNodeWithTag("web_url_input").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("web_url_input width=${webInput.width} < 120", webInput.width.value >= 120f)
+        assertTrue("web_url_input overflow: ${webInput.right}", webInput.right.value <= screenW + 1f)
         composeRule.onNodeWithTag("btn_web_capture").assertIsDisplayed().performClick()
         assertTrue(getState().appCaptureRunning)
         composeRule.onNodeWithTag("web_player_surface").assertIsDisplayed()

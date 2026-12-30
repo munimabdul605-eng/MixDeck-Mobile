@@ -2,7 +2,9 @@ package id.mixdeck.app.ui.screens
 
 import android.annotation.SuppressLint
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -68,8 +70,11 @@ import id.mixdeck.app.ui.theme.MixDeckColors
 
 class WebViewHolder {
     var webView: WebView? = null
-    var lastLoadedUrl: String? = null
+    var lastRequestedUrl: String? = null
+    var lastRequestedSeq: Long = -1L
     var lastDesktopMode: Boolean? = null
+    var currentPageUrl: String? = null
+    var onPageUrlChanged: ((String) -> Unit)? = null
 
     fun goBack() {
         val wv = webView ?: return
@@ -87,7 +92,10 @@ class WebViewHolder {
             wv.destroy()
         }
         webView = null
-        lastLoadedUrl = null
+        lastRequestedUrl = null
+        lastRequestedSeq = -1L
+        currentPageUrl = null
+        onPageUrlChanged = null
     }
 }
 
@@ -110,8 +118,9 @@ fun WebPlayerScreen(
 ) {
     val cfg = LocalConfiguration.current
     val isShortLandscape = cfg.screenHeightDp < 500
+    val isCompactToolbar = cfg.screenWidthDp < 420
     val clipboard = LocalClipboardManager.current
-    var urlInput by remember(state.webUrl) { mutableStateOf(state.webUrl) }
+    var urlInput by remember(state.webUrl, state.webNavSeq) { mutableStateOf(state.webUrl) }
 
     Column(
         modifier = Modifier
@@ -120,91 +129,185 @@ fun WebPlayerScreen(
             .padding(horizontal = 8.dp, vertical = if (isShortLandscape) 4.dp else 6.dp),
         verticalArrangement = Arrangement.spacedBy(if (isShortLandscape) 4.dp else 6.dp)
     ) {
-        // Browser Toolbar
+        // Browser Toolbar (2 rows on compact portrait so URL input stays wide & readable)
         Surface(
             color = MixDeckColors.ChassisSurface,
             border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                IconButton(
-                    onClick = { webViewHolder.goBack() },
-                    modifier = Modifier.size(if (isShortLandscape) 36.dp else 44.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = MixDeckColors.TextPrimary)
-                }
-
-                IconButton(
-                    onClick = { webViewHolder.reload() },
-                    modifier = Modifier.size(if (isShortLandscape) 36.dp else 44.dp)
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = MixDeckColors.TextPrimary)
-                }
-
-                Box(
+            if (isCompactToolbar) {
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(if (isShortLandscape) 34.dp else 40.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MixDeckColors.ConsoleGround)
-                        .border(1.dp, MixDeckColors.ControlBorder, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.CenterStart
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    BasicTextField(
-                        value = urlInput,
-                        onValueChange = { urlInput = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = MixDeckColors.TextPrimary, fontSize = 12.sp),
-                        cursorBrush = SolidColor(MixDeckColors.AccentAmber),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { onNavigate(urlInput) }),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("web_url_input")
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
-                        if (pasted.isNotEmpty()) {
-                            urlInput = pasted
-                            onNavigate(pasted)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = { webViewHolder.goBack() },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = MixDeckColors.TextPrimary)
                         }
-                    },
-                    modifier = Modifier.size(if (isShortLandscape) 36.dp else 44.dp)
-                ) {
-                    Icon(Icons.Rounded.ContentPaste, contentDescription = "Paste URL or token", tint = MixDeckColors.AccentAmber)
-                }
 
-                IconButton(
-                    onClick = onToggleDesktopMode,
-                    modifier = Modifier.size(if (isShortLandscape) 36.dp else 44.dp)
+                        IconButton(
+                            onClick = { webViewHolder.reload() },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = MixDeckColors.TextPrimary)
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MixDeckColors.ConsoleGround)
+                                .border(1.dp, MixDeckColors.ControlBorder, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            BasicTextField(
+                                value = urlInput,
+                                onValueChange = { urlInput = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = MixDeckColors.TextPrimary, fontSize = 12.sp),
+                                cursorBrush = SolidColor(MixDeckColors.AccentAmber),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                keyboardActions = KeyboardActions(onGo = { onNavigate(urlInput) }),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("web_url_input")
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                if (pasted.isNotEmpty()) {
+                                    urlInput = pasted
+                                    onNavigate(pasted)
+                                }
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(Icons.Rounded.ContentPaste, contentDescription = "Paste URL or token", tint = MixDeckColors.AccentAmber)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TactileToggleButton(
+                            label = if (state.webDesktopMode) "Desktop" else "Mobile",
+                            active = state.webDesktopMode,
+                            activeBg = MixDeckColors.SoloCyan,
+                            activeFg = MixDeckColors.ConsoleGround,
+                            onClick = onToggleDesktopMode,
+                            minHeight = 36.dp,
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        TactileToggleButton(
+                            label = if (state.appCaptureRunning) "CAP ON" else "CAP Audio",
+                            active = state.appCaptureRunning,
+                            activeBg = MixDeckColors.MeterGreen,
+                            activeFg = MixDeckColors.ConsoleGround,
+                            onClick = onToggleAppCapture,
+                            minHeight = 36.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("btn_web_capture")
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        imageVector = if (state.webDesktopMode) Icons.Rounded.DesktopWindows else Icons.Rounded.Smartphone,
-                        contentDescription = "Toggle Desktop Mode",
-                        tint = if (state.webDesktopMode) MixDeckColors.SoloCyan else MixDeckColors.TextSecondary
+                    IconButton(
+                        onClick = { webViewHolder.goBack() },
+                        modifier = Modifier.size(if (isShortLandscape) 36.dp else 44.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = MixDeckColors.TextPrimary)
+                    }
+
+                    IconButton(
+                        onClick = { webViewHolder.reload() },
+                        modifier = Modifier.size(if (isShortLandscape) 36.dp else 44.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Reload", tint = MixDeckColors.TextPrimary)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(if (isShortLandscape) 34.dp else 40.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MixDeckColors.ConsoleGround)
+                            .border(1.dp, MixDeckColors.ControlBorder, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        BasicTextField(
+                            value = urlInput,
+                            onValueChange = { urlInput = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = MixDeckColors.TextPrimary, fontSize = 12.sp),
+                            cursorBrush = SolidColor(MixDeckColors.AccentAmber),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                            keyboardActions = KeyboardActions(onGo = { onNavigate(urlInput) }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("web_url_input")
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                            if (pasted.isNotEmpty()) {
+                                urlInput = pasted
+                                onNavigate(pasted)
+                            }
+                        },
+                        modifier = Modifier.size(if (isShortLandscape) 36.dp else 44.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentPaste, contentDescription = "Paste URL or token", tint = MixDeckColors.AccentAmber)
+                    }
+
+                    IconButton(
+                        onClick = onToggleDesktopMode,
+                        modifier = Modifier.size(if (isShortLandscape) 36.dp else 44.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (state.webDesktopMode) Icons.Rounded.DesktopWindows else Icons.Rounded.Smartphone,
+                            contentDescription = "Toggle Desktop Mode",
+                            tint = if (state.webDesktopMode) MixDeckColors.SoloCyan else MixDeckColors.TextSecondary
+                        )
+                    }
+
+                    TactileToggleButton(
+                        label = if (state.appCaptureRunning) "CAP ON" else "CAP",
+                        active = state.appCaptureRunning,
+                        activeBg = MixDeckColors.MeterGreen,
+                        activeFg = MixDeckColors.ConsoleGround,
+                        onClick = onToggleAppCapture,
+                        minHeight = if (isShortLandscape) 34.dp else 40.dp,
+                        modifier = Modifier.testTag("btn_web_capture")
                     )
                 }
-
-                TactileToggleButton(
-                    label = if (state.appCaptureRunning) "CAP ON" else "CAP",
-                    active = state.appCaptureRunning,
-                    activeBg = MixDeckColors.MeterGreen,
-                    activeFg = MixDeckColors.ConsoleGround,
-                    onClick = onToggleAppCapture,
-                    minHeight = if (isShortLandscape) 34.dp else 40.dp,
-                    modifier = Modifier.testTag("btn_web_capture")
-                )
             }
         }
 
@@ -289,6 +392,7 @@ fun WebPlayerScreen(
 
         EmbeddedWebPlayer(
             url = state.webUrl,
+            navSeq = state.webNavSeq,
             desktopMode = state.webDesktopMode,
             webViewHolder = webViewHolder,
             enableWebView = enableWebView,
@@ -346,6 +450,7 @@ private fun BookmarkChip(
 @Composable
 fun EmbeddedWebPlayer(
     url: String,
+    navSeq: Long = 0L,
     desktopMode: Boolean,
     webViewHolder: WebViewHolder,
     enableWebView: Boolean,
@@ -398,6 +503,10 @@ fun EmbeddedWebPlayer(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
+                        CookieManager.getInstance().apply {
+                            setAcceptCookie(true)
+                            setAcceptThirdPartyCookies(this@apply, true)
+                        }
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.mediaPlaybackRequiresUserGesture = false
@@ -406,10 +515,15 @@ fun EmbeddedWebPlayer(
                         settings.loadWithOverviewMode = true
                         webChromeClient = WebChromeClient()
                         webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                val scheme = request?.url?.scheme?.lowercase() ?: return false
+                                return scheme != "http" && scheme != "https"
+                            }
+
                             override fun onPageFinished(view: WebView?, loadedUrl: String?) {
                                 if (!loadedUrl.isNullOrBlank()) {
-                                    webViewHolder.lastLoadedUrl = loadedUrl
-                                    onUrlChanged(loadedUrl)
+                                    webViewHolder.currentPageUrl = loadedUrl
+                                    webViewHolder.onPageUrlChanged?.invoke(loadedUrl)
                                 }
                             }
                         }
@@ -419,18 +533,23 @@ fun EmbeddedWebPlayer(
                 wv
             },
             update = { wv ->
+                webViewHolder.onPageUrlChanged = onUrlChanged
                 if (webViewHolder.lastDesktopMode != desktopMode) {
                     wv.settings.userAgentString = if (desktopMode) DESKTOP_UA else MOBILE_UA
                     wv.settings.useWideViewPort = true
                     webViewHolder.lastDesktopMode = desktopMode
-                    if (webViewHolder.lastLoadedUrl != null) {
+                    if (webViewHolder.lastRequestedUrl != null) {
                         wv.reload()
                     }
                 }
-                if (webViewHolder.lastLoadedUrl != url) {
-                    webViewHolder.lastLoadedUrl = url
+                if (webViewHolder.lastRequestedUrl != url || webViewHolder.lastRequestedSeq != navSeq) {
+                    webViewHolder.lastRequestedUrl = url
+                    webViewHolder.lastRequestedSeq = navSeq
                     wv.loadUrl(url)
                 }
+            },
+            onRelease = { wv ->
+                (wv.parent as? ViewGroup)?.removeView(wv)
             },
             modifier = Modifier.fillMaxSize()
         )

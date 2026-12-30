@@ -2,8 +2,10 @@ package id.mixdeck.app
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import id.mixdeck.app.audio.AppCaptureStateHolder
 import id.mixdeck.app.audio.AudioEngineGateway
 import id.mixdeck.app.model.ChannelId
+import id.mixdeck.app.model.ChannelMeterData
 import id.mixdeck.app.model.PadPlayMode
 import id.mixdeck.app.viewmodel.MixerViewModel
 import org.junit.Assert.assertEquals
@@ -13,7 +15,9 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import android.os.Looper
 
 private class FakeAudioEngineGateway : AudioEngineGateway {
     var running = false
@@ -135,10 +139,25 @@ class MixerViewModelTest {
 
         vm.navigateWeb("music.youtube.com")
         assertEquals("https://music.youtube.com", vm.uiState.value.webUrl)
+        val seqAfterFirst = vm.uiState.value.webNavSeq
+        vm.navigateWeb("https://music.youtube.com")
+        assertTrue(vm.uiState.value.webNavSeq > seqAfterFirst)
 
         vm.addBookmark("My Stream", "https://stream.example.com")
         assertTrue(vm.uiState.value.bookmarks.any { it.url == "https://stream.example.com" })
         vm.removeBookmark("https://stream.example.com")
         assertFalse(vm.uiState.value.bookmarks.any { it.url == "https://stream.example.com" })
+    }
+
+    @Test
+    fun telemetryDefaultsAndStopEngineClearsAppCaptureState() {
+        assertEquals(-1f, ChannelMeterData().denoiseLearnProgress, 0.001f)
+        AppCaptureStateHolder.setCapturing(true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(vm.uiState.value.appCaptureRunning)
+
+        vm.stopEngine()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(vm.uiState.value.appCaptureRunning)
     }
 }

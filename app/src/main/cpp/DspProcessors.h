@@ -715,8 +715,11 @@ public:
             float inL = sanitizeSample(interleaved[i * 2]);
             float inR = sanitizeSample(interleaved[i * 2 + 1]);
 
-            float outL = 0.0f;
-            float outR = 0.0f;
+            float sumRawL = 0.0f;
+            float sumRawR = 0.0f;
+            float sumWetL = 0.0f;
+            float sumWetR = 0.0f;
+            float gainSum = 0.0f;
 
             for (int b = 0; b < kNumBands; ++b) {
                 float bL = inL;
@@ -747,8 +750,11 @@ public:
                     float gCoeff = (target > bandGain_[b]) ? gainOpenCoeff_ : gainCloseCoeff_;
                     bandGain_[b] = gCoeff * bandGain_[b] + (1.0f - gCoeff) * target;
 
-                    outL += bL * bandGain_[b];
-                    outR += bR * bandGain_[b];
+                    sumRawL += bL;
+                    sumRawR += bR;
+                    sumWetL += bL * bandGain_[b];
+                    sumWetR += bR * bandGain_[b];
+                    gainSum += bandGain_[b];
                 }
             }
 
@@ -768,8 +774,11 @@ public:
             }
 
             if (enabled_ && !learning_) {
-                interleaved[i * 2] = sanitizeSample(outL);
-                interleaved[i * 2 + 1] = sanitizeSample(outR);
+                float avgGain = gainSum / static_cast<float>(kNumBands);
+                float finalL = sumWetL + (inL - sumRawL) * avgGain;
+                float finalR = sumWetR + (inR - sumRawR) * avgGain;
+                interleaved[i * 2] = sanitizeSample(finalL);
+                interleaved[i * 2 + 1] = sanitizeSample(finalR);
             }
         }
     }
