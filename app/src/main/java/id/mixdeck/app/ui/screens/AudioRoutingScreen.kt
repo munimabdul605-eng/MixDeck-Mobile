@@ -3,6 +3,7 @@ package id.mixdeck.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.mixdeck.app.audio.ExternalMusicApp
 import id.mixdeck.app.model.AudioDeviceItem
 import id.mixdeck.app.model.MixerUiState
 import id.mixdeck.app.ui.theme.MixDeckColors
@@ -55,6 +57,8 @@ fun AudioRoutingScreen(
     onToggleMicMonitor: (Boolean) -> Unit,
     onToggleAppCapture: () -> Unit,
     onDismissCaptureError: () -> Unit,
+    onOpenExternalMusicApp: (ExternalMusicApp) -> Unit,
+    onSendMediaKey: (Int) -> Unit,
     onRefreshDevices: () -> Unit,
     onSelectInput: (Int) -> Unit,
     onSelectOutput: (Int) -> Unit,
@@ -79,7 +83,7 @@ fun AudioRoutingScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 EngineAndMicCard(state, onRequestMicPermission, onToggleEngine, onToggleMicMonitor)
-                AppCaptureRoutingCard(state, onToggleAppCapture, onDismissCaptureError)
+                AppCaptureRoutingCard(state, onToggleAppCapture, onDismissCaptureError, onOpenExternalMusicApp, onSendMediaKey)
                 KitsShortcutCard(state, onOpenKitManager)
             }
 
@@ -103,7 +107,7 @@ fun AudioRoutingScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             EngineAndMicCard(state, onRequestMicPermission, onToggleEngine, onToggleMicMonitor)
-            AppCaptureRoutingCard(state, onToggleAppCapture, onDismissCaptureError)
+            AppCaptureRoutingCard(state, onToggleAppCapture, onDismissCaptureError, onOpenExternalMusicApp, onSendMediaKey)
             DeviceRoutingCard(state, onRefreshDevices, onSelectInput, onSelectOutput)
             KitsShortcutCard(state, onOpenKitManager)
         }
@@ -230,7 +234,9 @@ private fun EngineAndMicCard(
 private fun AppCaptureRoutingCard(
     state: MixerUiState,
     onToggleAppCapture: () -> Unit,
-    onDismissCaptureError: () -> Unit
+    onDismissCaptureError: () -> Unit,
+    onOpenExternalMusicApp: (ExternalMusicApp) -> Unit,
+    onSendMediaKey: (Int) -> Unit
 ) {
     Surface(
         color = MixDeckColors.ChassisSurface,
@@ -279,6 +285,22 @@ private fun AppCaptureRoutingCard(
                         softWrap = false
                     )
                 }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ExternalRemoteCluster(
+                    installedAppIds = state.installedMusicAppIds,
+                    compact = true,
+                    onSendMediaKey = onSendMediaKey,
+                    onOpenExternalMusicApp = onOpenExternalMusicApp,
+                    useTestTags = false
+                )
             }
 
             state.appCaptureError?.let { err ->

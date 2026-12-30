@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import id.mixdeck.app.audio.AppCaptureStateHolder
+import id.mixdeck.app.audio.ExternalMusicApp
 import id.mixdeck.app.audio.MixerForegroundService
 import id.mixdeck.app.model.ChannelId
 import id.mixdeck.app.model.ChannelMeterData
@@ -158,6 +159,8 @@ class MainActivity : ComponentActivity() {
                 onAddBookmark = viewModel::addBookmark,
                 onRemoveBookmark = viewModel::removeBookmark,
                 onRequestMicPermission = { checkAndRequestPermissions(forcePrompt = true) },
+                onOpenExternalMusicApp = viewModel::openExternalMusicApp,
+                onSendMediaKey = viewModel::sendExternalMediaKey,
                 onRefreshDevices = viewModel::refreshAudioDevices,
                 onSelectInput = viewModel::selectInputDevice,
                 onSelectOutput = viewModel::selectOutputDevice,
@@ -203,6 +206,11 @@ class MainActivity : ComponentActivity() {
         if (needed.isNotEmpty() && (forcePrompt || !micGranted)) {
             permissionLauncher.launch(needed.toTypedArray())
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshInstalledMusicApps()
     }
 
     override fun onDestroy() {
@@ -255,6 +263,8 @@ fun MixDeckAppContent(
     onToggleWebDesktopMode: () -> Unit,
     onAddBookmark: (String, String) -> Unit,
     onRemoveBookmark: (String) -> Unit,
+    onOpenExternalMusicApp: (ExternalMusicApp) -> Unit,
+    onSendMediaKey: (Int) -> Unit,
     onRequestMicPermission: () -> Unit,
     onRefreshDevices: () -> Unit,
     onSelectInput: (Int) -> Unit,
@@ -341,7 +351,9 @@ fun MixDeckAppContent(
                         onAddBookmark = onAddBookmark,
                         onRemoveBookmark = onRemoveBookmark,
                         onToggleAppCapture = onToggleAppCapture,
-                        onDismissCaptureError = onDismissCaptureError
+                        onDismissCaptureError = onDismissCaptureError,
+                        onOpenExternalMusicApp = onOpenExternalMusicApp,
+                        onSendMediaKey = onSendMediaKey
                     )
                     DockTab.METER -> MeterSuiteScreen(
                         state = state,
@@ -355,6 +367,8 @@ fun MixDeckAppContent(
                         onToggleMicMonitor = onSetMicMonitor,
                         onToggleAppCapture = onToggleAppCapture,
                         onDismissCaptureError = onDismissCaptureError,
+                        onOpenExternalMusicApp = onOpenExternalMusicApp,
+                        onSendMediaKey = onSendMediaKey,
                         onRefreshDevices = onRefreshDevices,
                         onSelectInput = onSelectInput,
                         onSelectOutput = onSelectOutput,

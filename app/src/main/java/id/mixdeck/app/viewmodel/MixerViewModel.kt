@@ -10,6 +10,8 @@ import id.mixdeck.app.audio.AudioDecoder
 import id.mixdeck.app.audio.AudioDeviceHelper
 import id.mixdeck.app.audio.AudioEngineGateway
 import id.mixdeck.app.audio.DecodeResult
+import id.mixdeck.app.audio.ExternalMusicApp
+import id.mixdeck.app.audio.ExternalPlayerBridge
 import id.mixdeck.app.audio.MixerForegroundService
 import id.mixdeck.app.audio.NativeAudioEngineGateway
 import id.mixdeck.app.data.KitRepository
@@ -93,6 +95,7 @@ class MixerViewModel internal constructor(
             )
         }
         refreshAudioDevices()
+        refreshInstalledMusicApps()
         deviceCallback = AudioDeviceHelper.registerCallback(ctx) { refreshAudioDevices() }
         syncAllToNative()
         reloadPersistedPadSamples()
@@ -105,6 +108,13 @@ class MixerViewModel internal constructor(
                 inputDevices = AudioDeviceHelper.listInputDevices(ctx),
                 outputDevices = AudioDeviceHelper.listOutputDevices(ctx)
             )
+        }
+    }
+
+    fun refreshInstalledMusicApps() {
+        val ctx = getApplication<Application>()
+        _uiState.update {
+            it.copy(installedMusicAppIds = ExternalPlayerBridge.detectInstalledAppIds(ctx))
         }
     }
 
@@ -287,16 +297,36 @@ class MixerViewModel internal constructor(
     }
 
     fun navigateWeb(rawInput: String) {
-        val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) return
-        val normalized = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            trimmed
-        } else if (trimmed.contains(".") && !trimmed.contains(" ")) {
-            "https://$trimmed"
-        } else {
-            "https://m.youtube.com/results?search_query=${Uri.encode(trimmed)}"
-        }
+        val normalized = ExternalPlayerBridge.resolveSearchOrUrl(rawInput, _uiState.value.webUrl)
+        if (normalized.isEmpty()) return
         _uiState.update { it.copy(webUrl = normalized, webNavSeq = it.webNavSeq + 1L) }
+    }
+
+    fun openExternalMusicApp(app: ExternalMusicApp) {
+        val ctx = getApplication<Application>()
+        val launched = ExternalPlayerBridge.launchInstalledApp(ctx, app)
+        if (launched) {
+            val msg = if (_uiState.value.appCaptureRunning) {
+                "Opened ${app.label}. Audio is routing into Mixer APP channel."
+            } else {
+                "Opened ${app.label}. Enable CAP to route its audio into Mixer APP channel."
+            }
+            _uiState.update { it.copy(statusNotice = msg) }
+        } else {
+            val fallbackLabel = if (app == ExternalMusicApp.YOUTUBE) "YouTube" else "YT Music"
+            _uiState.update { st ->
+                st.copy(
+                    activeTab = DockTab.WEB,
+                    webUrl = app.webFallbackUrl,
+                    webNavSeq = st.webNavSeq + 1L,
+                    statusNotice = "${app.label} app not installed. Opened built-in $fallbackLabel Web player."
+                )
+            }
+        }
+    }
+
+    fun sendExternalMediaKey(keyCode: Int) {
+        ExternalPlayerBridge.sendMediaKey(getApplication(), keyCode)
     }
 
     fun toggleWebDesktopMode() {

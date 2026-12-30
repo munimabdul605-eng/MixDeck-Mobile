@@ -1,6 +1,7 @@
 package id.mixdeck.app.ui.screens
 
 import android.annotation.SuppressLint
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -35,7 +37,10 @@ import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import id.mixdeck.app.audio.ExternalMusicApp
 import id.mixdeck.app.model.MixerUiState
 import id.mixdeck.app.model.WebBookmark
 import id.mixdeck.app.ui.components.TactileToggleButton
@@ -114,7 +120,9 @@ fun WebPlayerScreen(
     onAddBookmark: (String, String) -> Unit,
     onRemoveBookmark: (String) -> Unit,
     onToggleAppCapture: () -> Unit,
-    onDismissCaptureError: () -> Unit
+    onDismissCaptureError: () -> Unit,
+    onOpenExternalMusicApp: (ExternalMusicApp) -> Unit,
+    onSendMediaKey: (Int) -> Unit
 ) {
     val cfg = LocalConfiguration.current
     val isShortLandscape = cfg.screenHeightDp < 500
@@ -311,42 +319,103 @@ fun WebPlayerScreen(
             }
         }
 
-        // Bookmarks Strip (YouTube, YT Music, Saweria, Sociabuzz + Custom)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            state.bookmarks.forEach { bm ->
-                BookmarkChip(
-                    bookmark = bm,
-                    selected = state.webUrl == bm.url,
-                    canRemove = state.bookmarks.size > 1,
-                    onClick = {
-                        urlInput = bm.url
-                        onNavigate(bm.url)
-                    },
-                    onRemove = { onRemoveBookmark(bm.url) }
-                )
-            }
-            Button(
-                onClick = { onAddBookmark("", urlInput) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MixDeckColors.StripSurface,
-                    contentColor = MixDeckColors.AccentAmber
-                ),
-                border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
-                shape = RoundedCornerShape(6.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp),
+        // Bookmarks & Player Bridge Strip
+        if (isShortLandscape) {
+            Row(
                 modifier = Modifier
-                    .height(32.dp)
-                    .testTag("btn_add_bookmark")
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(3.dp))
-                Text("Save", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                ExternalRemoteCluster(
+                    installedAppIds = state.installedMusicAppIds,
+                    compact = true,
+                    onSendMediaKey = onSendMediaKey,
+                    onOpenExternalMusicApp = onOpenExternalMusicApp
+                )
+                state.bookmarks.forEach { bm ->
+                    BookmarkChip(
+                        bookmark = bm,
+                        selected = state.webUrl == bm.url,
+                        canRemove = state.bookmarks.size > 1,
+                        onClick = {
+                            urlInput = bm.url
+                            onNavigate(bm.url)
+                        },
+                        onRemove = { onRemoveBookmark(bm.url) }
+                    )
+                }
+                Button(
+                    onClick = { onAddBookmark("", urlInput) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MixDeckColors.StripSurface,
+                        contentColor = MixDeckColors.AccentAmber
+                    ),
+                    border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .testTag("btn_add_bookmark")
+                ) {
+                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("Save", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                state.bookmarks.forEach { bm ->
+                    BookmarkChip(
+                        bookmark = bm,
+                        selected = state.webUrl == bm.url,
+                        canRemove = state.bookmarks.size > 1,
+                        onClick = {
+                            urlInput = bm.url
+                            onNavigate(bm.url)
+                        },
+                        onRemove = { onRemoveBookmark(bm.url) }
+                    )
+                }
+                Button(
+                    onClick = { onAddBookmark("", urlInput) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MixDeckColors.StripSurface,
+                        contentColor = MixDeckColors.AccentAmber
+                    ),
+                    border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .testTag("btn_add_bookmark")
+                ) {
+                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("Save", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ExternalRemoteCluster(
+                    installedAppIds = state.installedMusicAppIds,
+                    compact = false,
+                    onSendMediaKey = onSendMediaKey,
+                    onOpenExternalMusicApp = onOpenExternalMusicApp
+                )
             }
         }
 
@@ -402,6 +471,114 @@ fun WebPlayerScreen(
                 .weight(1f)
                 .testTag("web_player_surface")
         )
+    }
+}
+
+@Composable
+fun ExternalRemoteCluster(
+    installedAppIds: Set<String>,
+    compact: Boolean,
+    onSendMediaKey: (Int) -> Unit,
+    onOpenExternalMusicApp: (ExternalMusicApp) -> Unit,
+    useTestTags: Boolean = true
+) {
+    val iconBtnSize = if (compact) 34.dp else 44.dp
+    val chipHeight = if (compact) 32.dp else 40.dp
+
+    Surface(
+        onClick = { onSendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) },
+        color = MixDeckColors.ChassisSurface,
+        border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+        shape = RoundedCornerShape(6.dp),
+        modifier = Modifier
+            .size(iconBtnSize)
+            .let { if (useTestTags) it.testTag("btn_media_prev") else it }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Rounded.SkipPrevious,
+                contentDescription = "Previous track",
+                tint = MixDeckColors.TextPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+
+    Surface(
+        onClick = { onSendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) },
+        color = MixDeckColors.StripSurface,
+        border = BorderStroke(1.dp, MixDeckColors.AccentAmber),
+        shape = RoundedCornerShape(6.dp),
+        modifier = Modifier
+            .size(iconBtnSize)
+            .let { if (useTestTags) it.testTag("btn_media_play_pause") else it }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = "Play or Pause music",
+                tint = MixDeckColors.AccentAmber,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+
+    Surface(
+        onClick = { onSendMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) },
+        color = MixDeckColors.ChassisSurface,
+        border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+        shape = RoundedCornerShape(6.dp),
+        modifier = Modifier
+            .size(iconBtnSize)
+            .let { if (useTestTags) it.testTag("btn_media_next") else it }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Rounded.SkipNext,
+                contentDescription = "Next track",
+                tint = MixDeckColors.TextPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+
+    ExternalMusicApp.entries.forEach { app ->
+        val installed = app.id in installedAppIds
+        Surface(
+            onClick = { onOpenExternalMusicApp(app) },
+            color = MixDeckColors.ChassisSurface,
+            contentColor = MixDeckColors.TextPrimary,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (installed) MixDeckColors.MeterGreen else MixDeckColors.ControlBorder
+            ),
+            shape = RoundedCornerShape(6.dp),
+            modifier = Modifier
+                .height(chipHeight)
+                .let { if (useTestTags) it.testTag("btn_launch_${app.id}") else it }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (installed) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(MixDeckColors.MeterGreen)
+                    )
+                }
+                Text(
+                    text = app.label,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
     }
 }
 

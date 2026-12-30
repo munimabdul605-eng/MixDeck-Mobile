@@ -4,8 +4,11 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import id.mixdeck.app.audio.AppCaptureStateHolder
 import id.mixdeck.app.audio.AudioEngineGateway
+import id.mixdeck.app.audio.ExternalMusicApp
+import id.mixdeck.app.audio.ExternalPlayerBridge
 import id.mixdeck.app.model.ChannelId
 import id.mixdeck.app.model.ChannelMeterData
+import id.mixdeck.app.model.DockTab
 import id.mixdeck.app.model.PadPlayMode
 import id.mixdeck.app.viewmodel.MixerViewModel
 import org.junit.Assert.assertEquals
@@ -159,5 +162,19 @@ class MixerViewModelTest {
         vm.stopEngine()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertFalse(vm.uiState.value.appCaptureRunning)
+    }
+
+    @Test
+    fun searchUrlAdaptsToYtMusicAndExternalAppFallbackOpensBuiltInWeb() {
+        val ytmSearch = ExternalPlayerBridge.resolveSearchOrUrl("lofi beats", "https://music.youtube.com")
+        assertTrue(ytmSearch.contains("music.youtube.com/search?q="))
+
+        val ytSearch = ExternalPlayerBridge.resolveSearchOrUrl("lofi beats", "https://m.youtube.com")
+        assertTrue(ytSearch.contains("m.youtube.com/results?search_query="))
+
+        vm.openExternalMusicApp(ExternalMusicApp.YMUSIC)
+        assertEquals(DockTab.WEB, vm.uiState.value.activeTab)
+        assertEquals("https://music.youtube.com", vm.uiState.value.webUrl)
+        assertTrue(vm.uiState.value.statusNotice?.contains("not installed") == true)
     }
 }

@@ -208,6 +208,7 @@ data class MixerUiState(
     val webNavSeq: Long = 0L,
     val webDesktopMode: Boolean = false,
     val bookmarks: List<WebBookmark> = defaultBookmarks(),
+    val installedMusicAppIds: Set<String> = emptySet(),
     val easyShowWebPlayer: Boolean = false,
     val appCaptureRunning: Boolean = false,
     val appCaptureError: String? = null,

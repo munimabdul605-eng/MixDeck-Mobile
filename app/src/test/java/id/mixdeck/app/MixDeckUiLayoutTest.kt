@@ -9,6 +9,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import id.mixdeck.app.model.ChannelId
 import id.mixdeck.app.model.DockTab
 import id.mixdeck.app.model.FxTab
@@ -95,6 +97,8 @@ class MixDeckUiLayoutTest {
                 onAddBookmark = { t, u -> events.add("bm_${t}_$u") },
                 onRemoveBookmark = {},
                 onRequestMicPermission = { events.add("req_mic") },
+                onOpenExternalMusicApp = { app -> events.add("launch_${app.id}") },
+                onSendMediaKey = { code -> events.add("media_$code") },
                 onRefreshDevices = { events.add("refresh_dev") },
                 onSelectInput = { id -> state = state.copy(selectedInputDeviceId = id) },
                 onSelectOutput = { id -> state = state.copy(selectedOutputDeviceId = id) },
@@ -186,6 +190,13 @@ class MixDeckUiLayoutTest {
         val webInput = composeRule.onNodeWithTag("web_url_input").assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue("web_url_input width=${webInput.width} < 120", webInput.width.value >= 120f)
         assertTrue("web_url_input overflow: ${webInput.right}", webInput.right.value <= screenW + 1f)
+        val mediaPlay = composeRule.onNodeWithTag("btn_media_play_pause").assertIsDisplayed()
+        assertTrue("btn_media_play_pause overflow", mediaPlay.getUnclippedBoundsInRoot().right.value <= screenW + 1f)
+        mediaPlay.performClick()
+        val ymusicBtn = composeRule.onNodeWithTag("btn_launch_ymusic").assertIsDisplayed()
+        assertTrue("btn_launch_ymusic overflow", ymusicBtn.getUnclippedBoundsInRoot().right.value <= screenW + 1f)
+        ymusicBtn.performClick()
+        assertTrue(getEvents().contains("launch_ymusic"))
         composeRule.onNodeWithTag("btn_web_capture").assertIsDisplayed().performClick()
         assertTrue(getState().appCaptureRunning)
         composeRule.onNodeWithTag("web_player_surface").assertIsDisplayed()
