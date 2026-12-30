@@ -6,6 +6,7 @@ import id.mixdeck.app.audio.AppCaptureStateHolder
 import id.mixdeck.app.audio.AudioEngineGateway
 import id.mixdeck.app.audio.ExternalMusicApp
 import id.mixdeck.app.audio.ExternalPlayerBridge
+import id.mixdeck.app.model.BufferProfile
 import id.mixdeck.app.model.ChannelId
 import id.mixdeck.app.model.ChannelMeterData
 import id.mixdeck.app.model.DockTab
@@ -41,24 +42,40 @@ private class FakeAudioEngineGateway : AudioEngineGateway {
     var lastSeekNorm: Float? = null
 
     var lastOutputBluetooth: Boolean? = null
+    var lastBufferProfile: Int? = null
+    var lastOutputRoute: Pair<Int, Boolean>? = null
+    var outputRouteCalls = 0
+    var eqCallCount = 0
+    var faderCallCount = 0
     var lastReverbMode = mutableMapOf<Int, Int>()
     override fun startEngine(): Boolean { running = true; return true }
     override fun stopEngine() { running = false }
     override fun isRunning(): Boolean = running
     override fun setMicPermissionGranted(granted: Boolean) {}
     override fun setMicMonitorEnabled(enabled: Boolean) { micMonitor = enabled }
+    override fun setDefaultAudioValues(sampleRate: Int, framesPerBurst: Int) {}
+    override fun setBufferProfile(profile: Int) { lastBufferProfile = profile }
     override fun setInputDevice(deviceId: Int) {}
     override fun setOutputDevice(deviceId: Int) {}
     override fun setOutputBluetoothMode(isBluetooth: Boolean) { lastOutputBluetooth = isBluetooth }
+    override fun setOutputRoute(deviceId: Int, isBluetooth: Boolean) {
+        lastOutputRoute = deviceId to isBluetooth
+        outputRouteCalls++
+    }
     override fun setChannelGain(ch: Int, db: Float) {}
-    override fun setChannelFader(ch: Int, db: Float) { lastFaderDb[ch] = db }
+    override fun setChannelFader(ch: Int, db: Float) {
+        lastFaderDb[ch] = db
+        faderCallCount++
+    }
     override fun setChannelPan(ch: Int, pan: Float) {}
     override fun setChannelMute(ch: Int, mute: Boolean) {}
     override fun setChannelSolo(ch: Int, solo: Boolean) {}
     override fun setChannelPhase(ch: Int, invert: Boolean) {}
     override fun setChannelSend(ch: Int, level: Float, preFader: Boolean, sendMute: Boolean) {}
     override fun setChannelFilter(ch: Int, hpfOn: Boolean, hpfHz: Float, lpfOn: Boolean, lpfHz: Float) {}
-    override fun setChannelEq(ch: Int, eqOn: Boolean, lowDb: Float, midDb: Float, highDb: Float) {}
+    override fun setChannelEq(ch: Int, eqOn: Boolean, lowDb: Float, midDb: Float, highDb: Float) {
+        eqCallCount++
+    }
     override fun setChannelDenoise(ch: Int, enabled: Boolean, amount: Float, rangeDb: Float) {
         if (ch == ChannelId.MIC.index) lastDenoiseEnabled = enabled
     }
@@ -299,5 +316,23 @@ class MixerViewModelTest {
         assertEquals(UpdateStatus.ERROR, updaterVm.uiState.value.appUpdate.status)
         updaterVm.dismissAppUpdateError()
         assertEquals(UpdateStatus.IDLE, updaterVm.uiState.value.appUpdate.status)
+    }
+
+    @Test
+    fun bufferProfileOutputRouteAndChannelDiffPushWorkCleanly() {
+        vm.selectBufferProfile(BufferProfile.ULTRA)
+        assertEquals(BufferProfile.ULTRA, vm.uiState.value.bufferProfile)
+        assertEquals(BufferProfile.ULTRA.code, fakeEngine.lastBufferProfile)
+
+        vm.selectOutputDevice(42)
+        assertEquals(42, vm.uiState.value.selectedOutputDeviceId)
+        assertEquals(1, fakeEngine.outputRouteCalls)
+        assertEquals(42, fakeEngine.lastOutputRoute?.first)
+
+        val eqBefore = fakeEngine.eqCallCount
+        val faderBefore = fakeEngine.faderCallCount
+        vm.updateChannel(ChannelId.MIC) { it.copy(faderDb = -3f) }
+        assertEquals(faderBefore + 1, fakeEngine.faderCallCount)
+        assertEquals(eqBefore, fakeEngine.eqCallCount)
     }
 }

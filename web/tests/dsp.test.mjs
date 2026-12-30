@@ -268,4 +268,31 @@ for (const p of BUILT_IN_MIXER_PRESETS) {
   assert.ok(p.name && p.summary);
 }
 
-console.log('MixDeck Web DSP self-test PASSED (11 suites)');
+// 12. ChannelEq skips redundant coeff recalculation on unchanged parameters
+{
+  const eq = new ChannelEq();
+  eq.prepare(SR);
+  let filterUpdates = 0;
+  let eqUpdates = 0;
+  const origFilter = eq.updateFilterCoeffs.bind(eq);
+  const origEq = eq.updateEqCoeffs.bind(eq);
+  eq.updateFilterCoeffs = () => { filterUpdates++; origFilter(); };
+  eq.updateEqCoeffs = () => { eqUpdates++; origEq(); };
+
+  eq.setFilter(false, 80, false, 16000);
+  eq.setEq(true, 0, 0, 0);
+  assert.equal(filterUpdates, 0);
+  assert.equal(eqUpdates, 0);
+
+  eq.setFilter(true, 100, false, 16000);
+  eq.setEq(true, 2.5, 0, -1.0);
+  assert.equal(filterUpdates, 1);
+  assert.equal(eqUpdates, 1);
+
+  eq.setFilter(true, 100, false, 16000);
+  eq.setEq(true, 2.5, 0, -1.0);
+  assert.equal(filterUpdates, 1);
+  assert.equal(eqUpdates, 1);
+}
+
+console.log('MixDeck Web DSP self-test PASSED (12 suites)');

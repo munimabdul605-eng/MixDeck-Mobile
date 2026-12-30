@@ -56,6 +56,18 @@ enum class ReverbType(val code: Int, val label: String) {
     }
 }
 
+enum class BufferProfile(val code: Int, val shortLabel: String, val fullLabel: String) {
+    AUTO(0, "Auto", "Auto"),
+    ULTRA(1, "1x", "Ultra 1x"),
+    LOW(2, "2x", "Low 2x"),
+    BALANCED(3, "3x", "Balanced 3x"),
+    SAFE(4, "4x", "Safe 4x");
+
+    companion object {
+        fun fromCode(code: Int): BufferProfile = entries.firstOrNull { it.code == code } ?: AUTO
+    }
+}
+
 /**
  * WCAG AA verified pad colors (all pairings >= 6.47:1 contrast).
  */
@@ -182,8 +194,39 @@ data class EngineTelemetry(
     val xrunCount: Int = 0,
     val channels: List<ChannelMeterData> = List(6) { ChannelMeterData() },
     val activePadsMask: Long = 0L,
-    val appCaptureActive: Boolean = false
-)
+    val appCaptureActive: Boolean = false,
+    val bufferSizeFrames: Int = 0,
+    val bufferCapacityFrames: Int = 0,
+    val inputLatencyMs: Float = 0f,
+    val inputBufferFrames: Int = 0,
+    val audioApiCode: Int = 0,
+    val performanceModeCode: Int = 0,
+    val sharingModeCode: Int = 1
+) {
+    val audioApiLabel: String
+        get() = when (audioApiCode) {
+            2 -> "AAudio"
+            1 -> "OpenSL"
+            else -> "Auto"
+        }
+    val performanceLabel: String
+        get() = when (performanceModeCode) {
+            12 -> "LowLat"
+            11 -> "PowerSave"
+            10 -> "Normal"
+            else -> "--"
+        }
+    val sharingLabel: String
+        get() = when (sharingModeCode) {
+            0 -> "Exclusive"
+            1 -> "Shared"
+            else -> "--"
+        }
+    val isLowLatencyPath: Boolean get() = performanceModeCode == 12
+    val isExclusivePath: Boolean get() = sharingModeCode == 0
+    val roundTripLatencyMs: Float
+        get() = if (inputLatencyMs > 0f) estimatedLatencyMs + inputLatencyMs else estimatedLatencyMs
+}
 
 sealed interface ImportStatus {
     data object Idle : ImportStatus
@@ -243,6 +286,7 @@ data class MixerUiState(
     val outputDevices: List<AudioDeviceItem> = emptyList(),
     val selectedInputDeviceId: Int = 0,
     val selectedOutputDeviceId: Int = 0,
+    val bufferProfile: BufferProfile = BufferProfile.AUTO,
     val importStatus: ImportStatus = ImportStatus.Idle,
     val savedKits: List<SavedKitSummary> = emptyList(),
     val activeKitName: String = "Starter Kit",

@@ -1,5 +1,6 @@
 package id.mixdeck.app.data
 
+import id.mixdeck.app.model.BufferProfile
 import id.mixdeck.app.model.ChannelId
 import id.mixdeck.app.model.ChannelState
 import id.mixdeck.app.model.ControlKeyConfig
@@ -24,7 +25,8 @@ data class KitSnapshot(
     val pads: List<PadState>,
     val controlKeys: List<ControlKeyConfig>,
     val bookmarks: List<WebBookmark> = defaultBookmarks(),
-    val activePresetName: String = "Default"
+    val activePresetName: String = "Default",
+    val bufferProfile: BufferProfile = BufferProfile.AUTO
 )
 
 class KitRepository(private val rootDir: File) {
@@ -42,7 +44,7 @@ class KitRepository(private val rootDir: File) {
 
     fun saveLastSession(snapshot: KitSnapshot) {
         runCatching {
-            lastSessionFile.writeText(encodeSnapshot(snapshot).toString(2))
+            lastSessionFile.writeText(encodeSnapshot(snapshot).toString())
         }
     }
 
@@ -260,6 +262,7 @@ class KitRepository(private val rootDir: File) {
             val root = JSONObject()
             root.put("kitName", s.kitName)
             root.put("activePresetName", s.activePresetName)
+            root.put("bufferProfile", s.bufferProfile.code)
             root.put("channels", encodeChannels(s.channels))
 
             val padArr = JSONArray()
@@ -358,7 +361,8 @@ class KitRepository(private val rootDir: File) {
                 pads = pads,
                 controlKeys = keys,
                 bookmarks = bookmarks,
-                activePresetName = root.optString("activePresetName", "Default")
+                activePresetName = root.optString("activePresetName", "Default"),
+                bufferProfile = BufferProfile.fromCode(root.optInt("bufferProfile", 0))
             )
         }
     }

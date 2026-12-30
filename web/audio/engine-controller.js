@@ -1,5 +1,130 @@
 import { MixDeckDspEngine } from '../dsp/core.js';
 
+const MAX_BUFFER_DECODE_BYTES = 15 * 1024 * 1024;
+
+function resolveLatencyHint(mode) {
+  if (mode === 'ultra') return 0;
+  if (mode === 'balanced' || mode === 'playback') return mode;
+  return 'interactive';
+}
+
+class BufferTrackDeck {
+  constructor(onStateChange) {
+    this.onStateChange = onStateChange;
+    this.buffer = null;
+    this.source = null;
+    this.isPlaying = false;
+    this.isLooping = false;
+    this.offsetSec = 0;
+    this.startedAtCtxTime = 0;
+  }
+
+  get hasBuffer() {
+    return Boolean(this.buffer);
+  }
+
+  get durationSec() {
+    return this.buffer ? this.buffer.duration : 0;
+  }
+
+  getPositionSec(ctx) {
+    if (!this.buffer) return 0;
+    if (!this.isPlaying || !ctx) return this.offsetSec;
+    const elapsed = Math.max(0, ctx.currentTime - this.startedAtCtxTime);
+    const dur = Math.max(0.001, this.buffer.duration);
+    return this.isLooping ? (elapsed % dur) : Math.min(dur, elapsed);
+  }
+
+  getState(ctx) {
+    return {
+      isPlaying: this.isPlaying,
+      isLooping: this.isLooping,
+      positionSec: this.getPositionSec(ctx),
+      durationSec: this.durationSec
+    };
+  }
+
+  stopSourceOnly() {
+    if (this.source) {
+      try {
+        this.source.onended = null;
+        this.source.stop();
+        this.source.disconnect();
+      } catch (_) {}
+      this.source = null;
+    }
+  }
+
+  clear() {
+    this.stopSourceOnly();
+    this.buffer = null;
+    this.isPlaying = false;
+    this.offsetSec = 0;
+  }
+
+  loadBuffer(audioBuffer) {
+    this.stopSourceOnly();
+    this.buffer = audioBuffer;
+    this.isPlaying = false;
+    this.offsetSec = 0;
+  }
+
+  play(ctx, connectFn) {
+    if (!this.buffer || !ctx) return false;
+    this.stopSourceOnly();
+    const src = ctx.createBufferSource();
+    src.buffer = this.buffer;
+    src.loop = this.isLooping;
+    connectFn(src);
+    const startOffset = Math.max(0, Math.min(this.offsetSec, Math.max(0, this.buffer.duration - 0.001)));
+    this.startedAtCtxTime = ctx.currentTime - startOffset;
+    this.source = src;
+    this.isPlaying = true;
+    src.onended = () => {
+      if (this.source !== src) return;
+      this.source = null;
+      this.isPlaying = false;
+      this.offsetSec = 0;
+      this.onStateChange?.(this.getState(ctx));
+    };
+    src.start(0, startOffset);
+    this.onStateChange?.(this.getState(ctx));
+    return true;
+  }
+
+  pause(ctx) {
+    if (!this.isPlaying) return false;
+    this.offsetSec = this.getPositionSec(ctx);
+    this.stopSourceOnly();
+    this.isPlaying = false;
+    this.onStateChange?.(this.getState(ctx));
+    return false;
+  }
+
+  toggle(ctx, connectFn) {
+    return this.isPlaying ? this.pause(ctx) : this.play(ctx, connectFn);
+  }
+
+  setLoop(loop, ctx) {
+    this.isLooping = Boolean(loop);
+    if (this.source) {
+      this.source.loop = this.isLooping;
+    }
+    this.onStateChange?.(this.getState(ctx));
+  }
+
+  seekNormalized(norm, ctx, connectFn) {
+    if (!this.buffer) return;
+    const clamped = Math.max(0, Math.min(1, norm));
+    this.offsetSec = clamped * this.buffer.duration;
+    if (this.isPlaying && ctx) {
+      this.play(ctx, connectFn);
+    } else {
+      this.onStateChange?.(this.getState(ctx));
+    }
+  }
+}
+
 export class WebAudioEngineController {
   constructor({ onTelemetry, onBgmState, onStatus }) {
     this.onTelemetry = onTelemetry;
@@ -21,14 +146,19 @@ export class WebAudioEngineController {
     this.bgmAudio.preload = 'metadata';
     this.bgmSource = null;
     this.bgmObjectUrl = null;
+    this.bgmDeck = new BufferTrackDeck((st) => this.onBgmState?.(st));
+    this.bgmProgressTimer = null;
 
     this.appTrackAudio = new Audio();
     this.appTrackAudio.crossOrigin = 'anonymous';
     this.appTrackAudio.preload = 'metadata';
     this.appTrackSource = null;
     this.appTrackObjectUrl = null;
+    this.appDeck = new BufferTrackDeck(null);
 
     this.isRunning = false;
+    this.latencyMode = 'ultra';
+    this.engineMode = 'AudioWorklet';
     this.selectedInputId = 'default';
     this.selectedOutputId = 'default';
     this.telemetryTimer = null;
@@ -38,6 +168,7 @@ export class WebAudioEngineController {
 
   bindMediaElements() {
     const emitBgm = () => {
+      if (this.bgmDeck.hasBuffer) return;
       this.onBgmState?.({
         isPlaying: !this.bgmAudio.paused && !this.bgmAudio.ended,
         isLooping: this.bgmAudio.loop,
@@ -52,6 +183,37 @@ export class WebAudioEngineController {
     this.bgmAudio.addEventListener('loadedmetadata', emitBgm);
   }
 
+  startBgmDeckTicker() {
+    if (this.bgmProgressTimer) return;
+    this.bgmProgressTimer = window.setInterval(() => {
+      if (!this.bgmDeck.hasBuffer || !this.bgmDeck.isPlaying) {
+        this.stopBgmDeckTicker();
+        return;
+      }
+      this.onBgmState?.(this.bgmDeck.getState(this.ctx));
+    }, 250);
+  }
+
+  stopBgmDeckTicker() {
+    if (this.bgmProgressTimer) {
+      clearInterval(this.bgmProgressTimer);
+      this.bgmProgressTimer = null;
+    }
+  }
+
+  createContextWithHint() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      throw new Error('Browser tidak mendukung Web Audio API.');
+    }
+    const hint = resolveLatencyHint(this.latencyMode);
+    try {
+      return new AudioCtx({ latencyHint: hint });
+    } catch (_) {
+      return new AudioCtx({ latencyHint: 'interactive' });
+    }
+  }
+
   async ensureStarted(channels, micMonitorEnabled, pads) {
     if (this.isRunning && this.ctx) {
       if (this.ctx.state === 'suspended') {
@@ -60,13 +222,8 @@ export class WebAudioEngineController {
       return this.getEngineTelemetryMeta();
     }
 
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) {
-      throw new Error('Browser tidak mendukung Web Audio API.');
-    }
-
     if (!this.ctx) {
-      this.ctx = new AudioCtx({ latencyHint: 'interactive', sampleRate: 48000 });
+      this.ctx = this.createContextWithHint();
     }
     if (this.ctx.state === 'suspended') {
       await this.ctx.resume();
@@ -92,6 +249,7 @@ export class WebAudioEngineController {
             }
           };
           this.workletNode.connect(this.ctx.destination);
+          this.engineMode = 'AudioWorklet';
         } catch (err) {
           this.initScriptProcessorFallback();
         }
@@ -126,7 +284,69 @@ export class WebAudioEngineController {
     return this.getEngineTelemetryMeta();
   }
 
+  async setLatencyMode(mode, { channels, micMonitorEnabled, pads, enableMic } = {}) {
+    const normalized = ['ultra', 'interactive', 'balanced', 'playback'].includes(mode) ? mode : 'ultra';
+    this.latencyMode = normalized;
+    if (!this.ctx) {
+      return this.getEngineTelemetryMeta();
+    }
+
+    const wasRunning = this.isRunning;
+    const bgmWasPlaying = this.bgmDeck.hasBuffer && this.bgmDeck.isPlaying;
+    const appWasPlaying = this.appDeck.hasBuffer && this.appDeck.isPlaying;
+    if (bgmWasPlaying) this.bgmDeck.pause(this.ctx);
+    if (appWasPlaying) this.appDeck.pause(this.ctx);
+
+    this.isRunning = false;
+    this.stopMicStream();
+    this.stopAppCapture();
+    if (this.telemetryTimer) {
+      clearInterval(this.telemetryTimer);
+      this.telemetryTimer = null;
+    }
+    this.stopBgmDeckTicker();
+    try {
+      this.workletNode?.disconnect();
+    } catch (_) {}
+    try {
+      this.fallbackScriptNode?.disconnect();
+    } catch (_) {}
+    try {
+      this.bgmSource?.disconnect();
+    } catch (_) {}
+    try {
+      this.appTrackSource?.disconnect();
+    } catch (_) {}
+    this.workletNode = null;
+    this.fallbackScriptNode = null;
+    this.fallbackDsp = null;
+    this.fallbackInputs = null;
+    this.bgmSource = null;
+    this.appTrackSource = null;
+
+    const prevCtx = this.ctx;
+    this.ctx = null;
+    await prevCtx.close().catch(() => {});
+
+    if (wasRunning) {
+      const meta = await this.ensureStarted(channels, micMonitorEnabled, pads);
+      if (enableMic) {
+        await this.enableMicrophone(this.selectedInputId).catch(() => {});
+      }
+      if (bgmWasPlaying) {
+        this.bgmDeck.play(this.ctx, (node) => this.connectToInput(node, 1));
+        this.startBgmDeckTicker();
+      }
+      if (appWasPlaying) {
+        this.appDeck.play(this.ctx, (node) => this.connectToInput(node, 2));
+      }
+      return meta;
+    }
+    return this.getEngineTelemetryMeta();
+  }
+
   initScriptProcessorFallback() {
+    this.engineMode = 'ScriptProcessor';
     this.fallbackDsp = new MixDeckDspEngine(512);
     this.fallbackDsp.prepare(this.ctx.sampleRate || 48000);
     const merger = this.ctx.createChannelMerger(6);
@@ -192,14 +412,26 @@ export class WebAudioEngineController {
 
   getEngineTelemetryMeta() {
     if (!this.ctx) {
-      return { isRunning: false, sampleRate: 48000, estimatedLatencyMs: 0 };
+      return {
+        isRunning: false,
+        sampleRate: 48000,
+        engineMode: this.engineMode,
+        latencyMode: this.latencyMode,
+        baseLatencyMs: 0,
+        outputLatencyMs: 0,
+        estimatedLatencyMs: 0
+      };
     }
     const sr = this.ctx.sampleRate || 48000;
-    const baseMs = (this.ctx.baseLatency || 0.01) * 1000;
-    const outMs = (this.ctx.outputLatency || 0.005) * 1000;
+    const baseMs = Number.isFinite(this.ctx.baseLatency) ? this.ctx.baseLatency * 1000 : 0;
+    const outMs = Number.isFinite(this.ctx.outputLatency) ? this.ctx.outputLatency * 1000 : 0;
     return {
       isRunning: this.isRunning,
       sampleRate: sr,
+      engineMode: this.engineMode,
+      latencyMode: this.latencyMode,
+      baseLatencyMs: Math.round(baseMs * 10) / 10,
+      outputLatencyMs: Math.round(outMs * 10) / 10,
       estimatedLatencyMs: Math.round((baseMs + outMs) * 10) / 10
     };
   }
@@ -208,6 +440,9 @@ export class WebAudioEngineController {
     this.isRunning = false;
     this.stopMicStream();
     this.stopAppCapture();
+    if (this.bgmDeck.hasBuffer) this.bgmDeck.pause(this.ctx);
+    if (this.appDeck.hasBuffer) this.appDeck.pause(this.ctx);
+    this.stopBgmDeckTicker();
     if (this.ctx && this.ctx.state === 'running') {
       await this.ctx.suspend();
     }
@@ -222,15 +457,28 @@ export class WebAudioEngineController {
       throw new Error('Browser tidak mendukung akses mikrofon (butuh HTTPS).');
     }
     this.stopMicStream();
-    const audioConstraint = {
+    const baseConstraint = {
       echoCancellation: false,
       noiseSuppression: false,
       autoGainControl: false
     };
     if (deviceId && deviceId !== 'default') {
-      audioConstraint.deviceId = { exact: deviceId };
+      baseConstraint.deviceId = { exact: deviceId };
     }
-    this.micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
+    const lowLatConstraint = {
+      ...baseConstraint,
+      latency: 0,
+      channelCount: { ideal: 1 }
+    };
+    try {
+      this.micStream = await navigator.mediaDevices.getUserMedia({ audio: lowLatConstraint, video: false });
+    } catch (err) {
+      if (err?.name === 'OverconstrainedError' || err?.name === 'NotSupportedError' || err?.name === 'TypeError') {
+        this.micStream = await navigator.mediaDevices.getUserMedia({ audio: baseConstraint, video: false });
+      } else {
+        throw err;
+      }
+    }
     if (this.ctx) {
       this.micSource = this.ctx.createMediaStreamSource(this.micStream);
       this.connectToInput(this.micSource, 0);
@@ -335,7 +583,7 @@ export class WebAudioEngineController {
 
   async decodeAudioFile(file) {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const decoderCtx = this.ctx || new AudioCtx({ sampleRate: 48000 });
+    const decoderCtx = this.ctx || new AudioCtx({ latencyHint: 'interactive' });
     const raw = await file.arrayBuffer();
     const decoded = await decoderCtx.decodeAudioData(raw);
     const maxFrames = Math.min(decoded.length, decoded.sampleRate * 30);
@@ -347,14 +595,37 @@ export class WebAudioEngineController {
     return { left, right, sampleRate: decoded.sampleRate, durationSec: maxFrames / decoded.sampleRate };
   }
 
-  loadBgmFile(file) {
+  async loadBgmFile(file) {
+    this.bgmDeck.clear();
+    this.stopBgmDeckTicker();
+    if (!this.bgmAudio.paused) this.bgmAudio.pause();
+    if (this.ctx && file.size <= MAX_BUFFER_DECODE_BYTES) {
+      try {
+        const raw = await file.arrayBuffer();
+        const decoded = await this.ctx.decodeAudioData(raw);
+        this.bgmDeck.loadBuffer(decoded);
+        this.onBgmState?.(this.bgmDeck.getState(this.ctx));
+        return;
+      } catch (_) {}
+    }
     if (this.bgmObjectUrl) URL.revokeObjectURL(this.bgmObjectUrl);
     this.bgmObjectUrl = URL.createObjectURL(file);
     this.bgmAudio.src = this.bgmObjectUrl;
     this.bgmAudio.load();
   }
 
-  loadAppChannelFile(file) {
+  async loadAppChannelFile(file) {
+    this.appDeck.clear();
+    if (!this.appTrackAudio.paused) this.appTrackAudio.pause();
+    if (this.ctx && file.size <= MAX_BUFFER_DECODE_BYTES) {
+      try {
+        const raw = await file.arrayBuffer();
+        const decoded = await this.ctx.decodeAudioData(raw);
+        this.appDeck.loadBuffer(decoded);
+        this.appDeck.play(this.ctx, (node) => this.connectToInput(node, 2));
+        return;
+      } catch (_) {}
+    }
     if (this.appTrackObjectUrl) URL.revokeObjectURL(this.appTrackObjectUrl);
     this.appTrackObjectUrl = URL.createObjectURL(file);
     this.appTrackAudio.src = this.appTrackObjectUrl;
@@ -363,6 +634,12 @@ export class WebAudioEngineController {
   }
 
   toggleBgmPlay() {
+    if (this.bgmDeck.hasBuffer) {
+      const playing = this.bgmDeck.toggle(this.ctx, (node) => this.connectToInput(node, 1));
+      if (playing) this.startBgmDeckTicker();
+      else this.stopBgmDeckTicker();
+      return playing;
+    }
     if (!this.bgmAudio.src) return false;
     if (this.bgmAudio.paused) {
       this.bgmAudio.play().catch(() => {});
@@ -372,11 +649,29 @@ export class WebAudioEngineController {
     return false;
   }
 
+  toggleAppTrackPlay() {
+    if (this.appDeck.hasBuffer) {
+      return this.appDeck.toggle(this.ctx, (node) => this.connectToInput(node, 2));
+    }
+    if (!this.appTrackAudio.src) return false;
+    if (this.appTrackAudio.paused) {
+      this.appTrackAudio.play().catch(() => {});
+      return true;
+    }
+    this.appTrackAudio.pause();
+    return false;
+  }
+
   setBgmLoop(loop) {
     this.bgmAudio.loop = Boolean(loop);
+    this.bgmDeck.setLoop(loop, this.ctx);
   }
 
   seekBgm(norm) {
+    if (this.bgmDeck.hasBuffer) {
+      this.bgmDeck.seekNormalized(norm, this.ctx, (node) => this.connectToInput(node, 1));
+      return;
+    }
     if (!Number.isFinite(this.bgmAudio.duration) || this.bgmAudio.duration <= 0) return;
     this.bgmAudio.currentTime = Math.max(0, Math.min(1, norm)) * this.bgmAudio.duration;
   }

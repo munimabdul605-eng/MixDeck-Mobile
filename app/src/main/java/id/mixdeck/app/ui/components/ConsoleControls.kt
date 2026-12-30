@@ -136,9 +136,14 @@ fun TopConsoleBar(
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val srLabel = if (telemetry.sampleRate % 1000 == 0) {
+                        "${telemetry.sampleRate / 1000}kHz"
+                    } else {
+                        "${"%.1f".format(telemetry.sampleRate / 1000f)}kHz"
+                    }
                     Text(
                         text = if (telemetry.isRunning) {
-                            "${telemetry.sampleRate / 1000}kHz | ${"%.1f".format(telemetry.estimatedLatencyMs)}ms"
+                            "$srLabel | ${"%.1f".format(telemetry.estimatedLatencyMs)}ms"
                         } else {
                             "Engine Off"
                         },

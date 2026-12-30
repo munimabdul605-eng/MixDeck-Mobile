@@ -429,6 +429,35 @@ int main() {
         assert(rmsOf(lateFan) < 0.012f); // auto-adapted down from 0.0173 RMS without Learn
     }
 
+    // 19. computeTargetBufferFrames profiles + large-chunk AppCaptureRingBuffer non-starving clamp
+    {
+        // Auto (0) on low wired burst -> 2x burst; on high USB burst (>=256) -> 1x burst
+        assert(computeTargetBufferFrames(96, 1024, 0, false) == 192);
+        assert(computeTargetBufferFrames(192, 1024, 0, false) == 384);
+        assert(computeTargetBufferFrames(480, 2048, 0, false) == 480);
+        assert(computeTargetBufferFrames(960, 3840, 0, false) == 960);
+        // Auto (0) on Bluetooth -> 2x on high burst (not 4x), 3x on small burst
+        assert(computeTargetBufferFrames(960, 3840, 0, true) == 1920);
+        assert(computeTargetBufferFrames(192, 1920, 0, true) == 576);
+        // Explicit profiles 1..4 & clamping to [burst, cap]
+        assert(computeTargetBufferFrames(192, 1024, 1, false) == 192);
+        assert(computeTargetBufferFrames(192, 1024, 2, false) == 384);
+        assert(computeTargetBufferFrames(192, 1024, 3, false) == 576);
+        assert(computeTargetBufferFrames(192, 1024, 4, false) == 768);
+        assert(computeTargetBufferFrames(480, 768, 4, false) == 768);
+
+        // Large-chunk AppCaptureRingBuffer pop never starves when count = 2048
+        AppCaptureRingBuffer largeRing;
+        largeRing.clear();
+        std::vector<float> feed(6144, 0.25f);
+        for (size_t i = 4096; i < feed.size(); ++i) feed[i] = 0.88f;
+        largeRing.push(feed.data(), feed.size());
+        std::vector<float> popOut(2048, 0.0f);
+        largeRing.pop(popOut.data(), popOut.size());
+        assert(std::fabs(popOut[0] - 0.88f) < 1e-5f);
+        assert(std::fabs(popOut[2047] - 0.88f) < 1e-5f);
+    }
+
     std::cout << "MixDeck C++ DSP self-test PASSED" << std::endl;
     return 0;
 }

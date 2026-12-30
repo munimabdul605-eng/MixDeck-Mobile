@@ -313,6 +313,7 @@ input[type="text"], input[type="url"], select {
   flex-direction: column;
   align-items: center;
   gap: 6px;
+  contain: layout style paint;
 }
 
 .channel-strip.strip-master {
@@ -400,9 +401,11 @@ input[type="text"], input[type="url"], select {
 
 .mini-meter-fill {
   width: 100%;
-  height: 0%;
+  height: 100%;
+  transform-origin: bottom;
+  transform: scaleY(0);
   background: linear-gradient(to top, #22C55E 0%, #22C55E 70%, #F59E0B 88%, #EF4444 100%);
-  transition: height 45ms linear;
+  transition: transform 45ms linear;
 }
 
 .strip-btn-row {
@@ -551,6 +554,7 @@ input[type="text"], input[type="url"], select {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
+  contain: layout style paint;
 }
 
 .pad-tile {
@@ -607,6 +611,10 @@ input[type="text"], input[type="url"], select {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+.meter-grid {
+  contain: layout style paint;
 }
 
 .easy-left-col, .easy-right-col {
@@ -808,7 +816,9 @@ input[type="text"], input[type="url"], select {
 
 .bus-bar-fill {
   height: 100%;
-  width: 0%;
+  width: 100%;
+  transform-origin: left;
+  transform: scaleX(0);
   background: linear-gradient(90deg, #22C55E 0%, #F59E0B 82%, #EF4444 100%);
 }
 

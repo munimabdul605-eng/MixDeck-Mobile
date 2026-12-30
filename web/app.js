@@ -72,11 +72,15 @@ const state = {
   selectedInputId: 'default',
   selectedOutputId: 'default',
   deferredInstallPrompt: null,
-  latestRelease: null
+  latestRelease: null,
+  latencyMode: persisted?.latencyMode || 'ultra'
 };
 
 const padCustomPcm = new Map();
 let lastLearnProgress = -1;
+let persistTimer = null;
+const meterEls = [];
+let padTileEls = [];
 
 const controller = new WebAudioEngineController({
   onTelemetry: (tel) => {
@@ -109,15 +113,29 @@ function hideStatus() {
   $('status-banner').hidden = true;
 }
 
-function persistSession() {
-  savePersistedSession({
-    activeKitName: state.activeKitName,
-    activePresetName: state.activePresetName,
-    channels: state.channels,
-    pads: state.pads,
-    controlKeys: state.controlKeys,
-    bookmarks: state.bookmarks
-  });
+function persistSession(immediate = false) {
+  const flush = () => {
+    persistTimer = null;
+    savePersistedSession({
+      activeKitName: state.activeKitName,
+      activePresetName: state.activePresetName,
+      latencyMode: state.latencyMode,
+      channels: state.channels,
+      pads: state.pads,
+      controlKeys: state.controlKeys,
+      bookmarks: state.bookmarks
+    });
+  };
+  if (immediate) {
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    flush();
+    return;
+  }
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = window.setTimeout(flush, 350);
 }
 
 function padColorHex(colorId) {
@@ -250,8 +268,9 @@ function buildMixerRack() {
 
     const track = $(`fader-track-${idx}`);
     let dragging = false;
+    let trackRect = null;
     const setByPointerY = (clientY) => {
-      const rect = track.getBoundingClientRect();
+      const rect = trackRect || track.getBoundingClientRect();
       const norm = 1.0 - clampFloat((clientY - rect.top) / Math.max(1, rect.height), 0, 1);
       const db = Math.round(faderPosToDb(norm) * 2) / 2;
       updateChannel(idx, (c) => ({ ...c, faderDb: db }));
@@ -259,15 +278,19 @@ function buildMixerRack() {
 
     track.addEventListener('pointerdown', (e) => {
       dragging = true;
+      trackRect = track.getBoundingClientRect();
       track.setPointerCapture(e.pointerId);
       setByPointerY(e.clientY);
     });
     track.addEventListener('pointermove', (e) => {
       if (dragging) setByPointerY(e.clientY);
     });
-    track.addEventListener('pointerup', () => {
+    const endDrag = () => {
       dragging = false;
-    });
+      trackRect = null;
+    };
+    track.addEventListener('pointerup', endDrag);
+    track.addEventListener('pointercancel', endDrag);
     track.addEventListener('dblclick', () => {
       updateChannel(idx, (c) => ({ ...c, faderDb: 0 }));
     });
@@ -383,6 +406,7 @@ function renderPadGrid(targetEl, startIdx, count, compact = false) {
 function refreshAllPadGrids() {
   renderPadGrid($('pad-grid'), state.selectedPadBank * 16, 16, false);
   renderPadGrid($('easy-pad-grid'), 0, 8, true);
+  padTileEls = Array.from(document.querySelectorAll('.pad-tile[data-pad-idx]'));
 }
 
 function buildEasyFaders() {
@@ -977,12 +1001,11 @@ function renderKitsList() {
 }
 
 // ---- Telemetry & Meters ----
-function updateTelemetryUi() {
-  const tel = state.telemetry;
-  $('top-telemetry').textContent = tel.isRunning
-    ? `${Math.round(tel.sampleRate / 1000)}kHz | ${tel.estimatedLatencyMs.toFixed(1)}ms`
-    : 'Engine Off';
+function formatSampleRateLabel(sr) {
+  return sr % 1000 === 0 ? `${sr / 1000}kHz` : `${(sr / 1000).toFixed(1)}kHz`;
+}
 
+function ensureMeterDomRefs() {
   const busContainer = $('bus-meter-list');
   if (busContainer.childElementCount !== 6) {
     busContainer.innerHTML = CHANNEL_META.map(
@@ -993,37 +1016,67 @@ function updateTelemetryUi() {
         <span id="bus-db-${i}" class="mono-time">-inf dB</span>
       </div>`
     ).join('');
+    meterEls.length = 0;
   }
+  if (meterEls.length !== 6) {
+    meterEls.length = 0;
+    for (let i = 0; i < 6; i++) {
+      meterEls.push({
+        ml: $(`meter-l-${i}`),
+        mr: $(`meter-r-${i}`),
+        busFill: $(`bus-fill-${i}`),
+        busDb: $(`bus-db-${i}`)
+      });
+    }
+  }
+}
+
+function updateTelemetryUi() {
+  const tel = state.telemetry;
+  const latStr = tel.estimatedLatencyMs > 0 ? `${tel.estimatedLatencyMs.toFixed(1)}ms` : '--';
+  $('top-telemetry').textContent = tel.isRunning
+    ? `${formatSampleRateLabel(tel.sampleRate)} | ${latStr}`
+    : 'Engine Off';
+
+  ensureMeterDomRefs();
 
   tel.channels.forEach((m, i) => {
-    const pctL = clampFloat(((linearToDb(m.peakL) + 60) / 60) * 100, 0, 100);
-    const pctR = clampFloat(((linearToDb(m.peakR) + 60) / 60) * 100, 0, 100);
-    const ml = $(`meter-l-${i}`);
-    const mr = $(`meter-r-${i}`);
-    if (ml) ml.style.height = `${pctL}%`;
-    if (mr) mr.style.height = `${pctR}%`;
+    const normL = clampFloat((linearToDb(m.peakL) + 60) / 60, 0, 1);
+    const normR = clampFloat((linearToDb(m.peakR) + 60) / 60, 0, 1);
+    const refs = meterEls[i];
+    if (refs?.ml) refs.ml.style.transform = `scaleY(${normL.toFixed(3)})`;
+    if (refs?.mr) refs.mr.style.transform = `scaleY(${normR.toFixed(3)})`;
 
-    const busFill = $(`bus-fill-${i}`);
-    const busDb = $(`bus-db-${i}`);
-    if (busFill && busDb) {
+    if (refs?.busFill && refs?.busDb) {
       const peak = Math.max(m.peakL, m.peakR);
-      busFill.style.width = `${Math.max(pctL, pctR)}%`;
-      busDb.textContent = `${formatDb(linearToDb(peak))} dB`;
+      refs.busFill.style.transform = `scaleX(${Math.max(normL, normR).toFixed(3)})`;
+      refs.busDb.textContent = `${formatDb(linearToDb(peak))} dB`;
     }
   });
 
   drawMasterCanvasMeter(tel.channels[ChannelId.MASTER]);
   const activeSet = new Set(tel.activePads || []);
-  document.querySelectorAll('.pad-tile[data-pad-idx]').forEach((tile) => {
+  for (const tile of padTileEls) {
     tile.classList.toggle('playing', activeSet.has(Number(tile.dataset.padIdx)));
-  });
+  }
 
-  $('stat-sr').textContent = `${tel.sampleRate} Hz`;
-  $('stat-lat').textContent = `${tel.estimatedLatencyMs.toFixed(1)} ms`;
+  $('stat-sr').textContent = tel.isRunning ? `${tel.sampleRate} Hz` : '--';
+  $('stat-lat').textContent = tel.isRunning && tel.estimatedLatencyMs > 0 ? `${tel.estimatedLatencyMs.toFixed(1)} ms` : '--';
   $('stat-cap').textContent = tel.appAudioActive ? 'LIVE' : 'IDLE';
-  $('stat-engine').textContent = tel.isRunning ? 'RUNNING' : 'STOPPED';
+  $('stat-engine').textContent = tel.isRunning ? (tel.engineMode === 'ScriptProcessor' ? 'FALLBACK' : 'WORKLET') : 'STOPPED';
   $('app-cap-badge').textContent = state.appCaptureRunning ? (tel.appAudioActive ? 'CAP LIVE' : 'CAP WAIT') : 'IDLE';
   $('meter-stopped-banner').hidden = tel.isRunning;
+
+  const diag = $('audio-diag-line');
+  if (diag) {
+    if (!tel.isRunning) {
+      diag.textContent = 'Nyalakan engine untuk membaca sample rate hardware, mode AudioWorklet, dan latensi browser. Di HP Android, Chrome menambahkan delay pipeline mic USB OTG; gunakan Android APK untuk monitor live terendah.';
+    } else {
+      const baseStr = tel.baseLatencyMs > 0 ? `${tel.baseLatencyMs.toFixed(1)}ms` : '--';
+      const outStr = tel.outputLatencyMs > 0 ? `${tel.outputLatencyMs.toFixed(1)}ms` : '--';
+      diag.textContent = `${tel.engineMode || 'AudioWorklet'} · ${tel.sampleRate} Hz · Base ${baseStr} · Out ${outStr}${tel.engineMode === 'ScriptProcessor' ? ' (Fallback main-thread aktif, pakai HTTPS agar AudioWorklet jalan)' : ''}`;
+    }
+  }
 
   if (tel.denoiseLearnProgress >= 2.0 && lastLearnProgress < 2.0) {
     controller.setChannel(state.channels[ChannelId.MIC]);
@@ -1232,7 +1285,7 @@ function bindEvents() {
     const file = e.target.files?.[0];
     if (!file) return;
     await ensureEngineReadyForPlay();
-    controller.loadBgmFile(file);
+    await controller.loadBgmFile(file);
     state.bgm.fileName = file.name;
     updateBgmUi();
     controller.toggleBgmPlay();
@@ -1339,14 +1392,30 @@ function bindEvents() {
     const file = e.target.files?.[0];
     if (!file) return;
     await ensureEngineReadyForPlay();
-    controller.loadAppChannelFile(file);
+    await controller.loadAppChannelFile(file);
     state.appTrackName = file.name;
     $('app-track-name').textContent = file.name;
     $('app-track-controls').hidden = false;
   });
   $('btn-app-track-toggle').addEventListener('click', () => {
-    if (controller.appTrackAudio.paused) controller.appTrackAudio.play().catch(() => {});
-    else controller.appTrackAudio.pause();
+    controller.toggleAppTrackPlay();
+  });
+
+  $('select-latency-mode').addEventListener('change', async (e) => {
+    state.latencyMode = e.target.value;
+    persistSession(true);
+    const padList = state.pads.map((p) => {
+      const custom = padCustomPcm.get(p.index);
+      return { ...p, pcmL: custom?.left, pcmR: custom?.right };
+    });
+    const meta = await controller.setLatencyMode(state.latencyMode, {
+      channels: state.channels,
+      micMonitorEnabled: state.micMonitorEnabled,
+      pads: padList,
+      enableMic: state.micPermissionGranted
+    });
+    state.telemetry = { ...state.telemetry, ...meta };
+    updateEngineUi();
   });
 
   $('btn-audio-mic').addEventListener('click', async () => {
@@ -1468,9 +1537,18 @@ function bindEvents() {
   });
 
   navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
+  window.addEventListener('pagehide', () => {
+    if (persistTimer) persistSession(true);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && persistTimer) {
+      persistSession(true);
+    }
+  });
 }
 
 async function bootstrap() {
+  controller.latencyMode = state.latencyMode;
   buildMixerRack();
   buildEasyFaders();
   renderControlKeys();
@@ -1478,6 +1556,7 @@ async function bootstrap() {
   refreshAllPadGrids();
   bindEvents();
 
+  $('select-latency-mode').value = state.latencyMode;
   $('active-preset-name').textContent = state.activePresetName;
   $('active-kit-name').textContent = state.activeKitName;
   updateEngineUi();

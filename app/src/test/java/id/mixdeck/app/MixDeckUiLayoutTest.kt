@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import id.mixdeck.app.model.BufferProfile
 import id.mixdeck.app.model.ChannelId
 import id.mixdeck.app.model.DockTab
 import id.mixdeck.app.model.FxTab
@@ -121,6 +122,7 @@ class MixDeckUiLayoutTest {
                 onRefreshDevices = { events.add("refresh_dev") },
                 onSelectInput = { id -> state = state.copy(selectedInputDeviceId = id) },
                 onSelectOutput = { id -> state = state.copy(selectedOutputDeviceId = id) },
+                onSelectBufferProfile = { p -> state = state.copy(bufferProfile = p) },
                 onClearStatusNotice = { state = state.copy(statusNotice = null) },
                 onCheckAppUpdate = { events.add("check_update") },
                 onDownloadAppUpdate = { events.add("download_update") },
@@ -252,6 +254,13 @@ class MixDeckUiLayoutTest {
         composeRule.onNodeWithTag("dock_AUDIO").tapVerified("dock_AUDIO")
         composeRule.onNodeWithText("Oboe Audio Engine").assertIsDisplayed()
         composeRule.onNodeWithTag("card_app_capture").assertIsDisplayed()
+        composeRule.onNodeWithTag("card_buffer_latency").performScrollTo().assertDisplayedWithDebug("card_buffer_latency")
+        val ultraBtn = composeRule.onNodeWithTag("buf_profile_ULTRA").performScrollTo().assertDisplayedWithDebug("buf_profile_ULTRA")
+        assertTrue("buf_profile_ULTRA right=${ultraBtn.getUnclippedBoundsInRoot().right} > $screenW", ultraBtn.getUnclippedBoundsInRoot().right.value <= screenW + 1f)
+        ultraBtn.tapVerified("buf_profile_ULTRA")
+        composeRule.runOnIdle {
+            assertEquals(BufferProfile.ULTRA, getState().bufferProfile)
+        }
         composeRule.onNodeWithTag("usb_empty_notice").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("card_app_update").performScrollTo().assertIsDisplayed()
         val checkUpdateBtn = composeRule.onNodeWithTag("btn_check_update").performScrollTo().assertDisplayedWithDebug("btn_check_update")

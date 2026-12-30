@@ -32,6 +32,27 @@ inline float linearToDb(float lin) {
     return std::max(kMinDb, db);
 }
 
+inline int32_t computeTargetBufferFrames(
+    int32_t burst, int32_t cap, int32_t profile, bool btMode) {
+    const int32_t safeBurst = std::max(32, burst);
+    const int32_t safeCap = std::max(safeBurst, cap);
+    int32_t desired = safeBurst * 2;
+    switch (profile) {
+        case 1: desired = safeBurst; break;        // Ultra 1x
+        case 2: desired = safeBurst * 2; break;    // Low 2x
+        case 3: desired = safeBurst * 3; break;    // Balanced 3x
+        case 4: desired = safeBurst * 4; break;    // Safe 4x
+        default:                                   // Auto (0)
+            if (btMode) {
+                desired = (safeBurst >= 480) ? (safeBurst * 2) : std::max(safeBurst * 3, 512);
+            } else {
+                desired = (safeBurst >= 256) ? safeBurst : std::max(safeBurst * 2, 128);
+            }
+            break;
+    }
+    return std::max(safeBurst, std::min(safeCap, desired));
+}
+
 /**
  * Stereo Biquad filter using RBJ Audio EQ Cookbook coefficients.
  */
@@ -1110,9 +1131,11 @@ public:
         size_t w = writePos_.load(std::memory_order_acquire);
         size_t r = readPos_.load(std::memory_order_relaxed);
         size_t avail = w - r;
-        if (avail > 4096) {
-            r = w - 2048; // keep freshest ~21ms stereo window to stay synced to video
-            avail = 2048;
+        const size_t maxBacklog = std::max<size_t>(count * 2, 1536); // ~16ms stereo @ 48kHz
+        const size_t keepFresh = std::max<size_t>(count, 768);       // ~8ms stereo @ 48kHz
+        if (avail > maxBacklog) {
+            r = w - keepFresh;
+            avail = keepFresh;
         }
         size_t toRead = std::min(count, avail);
         for (size_t i = 0; i < toRead; ++i) {

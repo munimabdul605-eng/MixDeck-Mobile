@@ -33,6 +33,7 @@ import androidx.core.content.ContextCompat
 import id.mixdeck.app.audio.AppCaptureStateHolder
 import id.mixdeck.app.audio.ExternalMusicApp
 import id.mixdeck.app.audio.MixerForegroundService
+import id.mixdeck.app.model.BufferProfile
 import id.mixdeck.app.model.ChannelId
 import id.mixdeck.app.model.ChannelMeterData
 import id.mixdeck.app.model.ChannelState
@@ -173,6 +174,7 @@ class MainActivity : ComponentActivity() {
                 onRefreshDevices = viewModel::refreshAudioDevices,
                 onSelectInput = viewModel::selectInputDevice,
                 onSelectOutput = viewModel::selectOutputDevice,
+                onSelectBufferProfile = viewModel::selectBufferProfile,
                 onClearStatusNotice = viewModel::clearStatusNotice,
                 onCheckAppUpdate = { viewModel.checkAppUpdate(userInitiated = true) },
                 onDownloadAppUpdate = viewModel::downloadAppUpdate,
@@ -310,6 +312,7 @@ fun MixDeckAppContent(
     onRefreshDevices: () -> Unit,
     onSelectInput: (Int) -> Unit,
     onSelectOutput: (Int) -> Unit,
+    onSelectBufferProfile: (BufferProfile) -> Unit = {},
     onClearStatusNotice: () -> Unit,
     onCheckAppUpdate: () -> Unit = {},
     onDownloadAppUpdate: () -> Unit = {},
@@ -421,6 +424,7 @@ fun MixDeckAppContent(
                         onRefreshDevices = onRefreshDevices,
                         onSelectInput = onSelectInput,
                         onSelectOutput = onSelectOutput,
+                        onSelectBufferProfile = onSelectBufferProfile,
                         onOpenKitManager = { onSetShowKitManager(true) },
                         onOpenPresets = { onSetShowPresetSheet(true) },
                         onCheckAppUpdate = onCheckAppUpdate,

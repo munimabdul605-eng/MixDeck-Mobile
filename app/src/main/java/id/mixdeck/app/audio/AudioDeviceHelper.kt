@@ -45,6 +45,15 @@ object AudioDeviceHelper {
         return !hasWiredOrUsb && outputs.any { isBluetoothType(it.type) }
     }
 
+    fun readNativeAudioProperties(context: Context): Pair<Int, Int> {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val sr = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+            ?.toIntOrNull()?.coerceIn(8000, 192000) ?: 48000
+        val burst = am.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)
+            ?.toIntOrNull()?.coerceIn(32, 4096) ?: 192
+        return sr to burst
+    }
+
     fun registerCallback(context: Context, onChanged: () -> Unit): AudioDeviceCallback {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val cb = object : AudioDeviceCallback() {

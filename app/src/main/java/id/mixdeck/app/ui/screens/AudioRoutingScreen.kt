@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -50,9 +51,11 @@ import androidx.compose.ui.unit.sp
 import id.mixdeck.app.BuildConfig
 import id.mixdeck.app.audio.ExternalMusicApp
 import id.mixdeck.app.model.AudioDeviceItem
+import id.mixdeck.app.model.BufferProfile
 import id.mixdeck.app.model.MixerUiState
 import id.mixdeck.app.model.UpdateStatus
 import id.mixdeck.app.ui.theme.MixDeckColors
+import id.mixdeck.app.ui.theme.TabularReadoutStyle
 
 @Composable
 fun AudioRoutingScreen(
@@ -67,6 +70,7 @@ fun AudioRoutingScreen(
     onRefreshDevices: () -> Unit,
     onSelectInput: (Int) -> Unit,
     onSelectOutput: (Int) -> Unit,
+    onSelectBufferProfile: (BufferProfile) -> Unit = {},
     onOpenKitManager: () -> Unit,
     onOpenPresets: () -> Unit,
     onCheckAppUpdate: () -> Unit = {},
@@ -94,6 +98,7 @@ fun AudioRoutingScreen(
             ) {
                 EngineAndMicCard(state, onRequestMicPermission, onToggleEngine, onToggleMicMonitor)
                 AppCaptureRoutingCard(state, onToggleAppCapture, onDismissCaptureError, onOpenExternalMusicApp, onSendMediaKey)
+                BufferLatencyCard(state, onSelectBufferProfile)
                 KitsShortcutCard(state, onOpenKitManager, onOpenPresets)
                 AppUpdateCard(
                     state = state,
@@ -125,6 +130,7 @@ fun AudioRoutingScreen(
         ) {
             EngineAndMicCard(state, onRequestMicPermission, onToggleEngine, onToggleMicMonitor)
             AppCaptureRoutingCard(state, onToggleAppCapture, onDismissCaptureError, onOpenExternalMusicApp, onSendMediaKey)
+            BufferLatencyCard(state, onSelectBufferProfile)
             DeviceRoutingCard(state, onRefreshDevices, onSelectInput, onSelectOutput)
             KitsShortcutCard(state, onOpenKitManager, onOpenPresets)
             AppUpdateCard(
@@ -346,6 +352,89 @@ private fun AppCaptureRoutingCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BufferLatencyCard(
+    state: MixerUiState,
+    onSelectBufferProfile: (BufferProfile) -> Unit
+) {
+    val t = state.telemetry
+    Surface(
+        color = MixDeckColors.ChassisSurface,
+        border = BorderStroke(1.dp, MixDeckColors.ControlBorder),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("card_buffer_latency")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Buffer Size & Latency", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(
+                text = "Auto menyesuaikan USB OTG, kabel, dan Bluetooth. Pilih 1x untuk latensi terendah; naikkan jika suara pecah.",
+                fontSize = 11.sp,
+                color = MixDeckColors.TextSecondary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                BufferProfile.entries.forEach { profile ->
+                    val selected = state.bufferProfile == profile
+                    Button(
+                        onClick = { onSelectBufferProfile(profile) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (selected) MixDeckColors.AccentAmber else MixDeckColors.StripSurface,
+                            contentColor = if (selected) MixDeckColors.ConsoleGround else MixDeckColors.TextPrimary
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) MixDeckColors.AccentAmber else MixDeckColors.ControlBorder
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("buf_profile_${profile.name}")
+                    ) {
+                        Text(
+                            text = profile.shortLabel,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = if (!t.isRunning) {
+                    "Engine berhenti. Nyalakan engine untuk membaca jalur AAudio, ukuran buffer aktual, dan latensi in/out."
+                } else {
+                    val inPart = if (t.inputLatencyMs > 0f) " · In ${"%.1f".format(t.inputLatencyMs)} ms" else ""
+                    "${t.audioApiLabel} · ${t.sharingLabel} · ${t.performanceLabel} · Buf ${t.bufferSizeFrames}/${t.bufferCapacityFrames}f (burst ${t.framesPerBurst}f) · Out ${"%.1f".format(t.estimatedLatencyMs)} ms$inPart · XRun ${t.xrunCount}"
+                },
+                style = TabularReadoutStyle.copy(
+                    fontSize = 11.sp,
+                    color = MixDeckColors.TextPrimary
+                )
+            )
+
+            if (t.isRunning && (!t.isLowLatencyPath || !t.isExclusivePath)) {
+                Text(
+                    text = "Perangkat membuka output di mode ${t.sharingLabel}/${t.performanceLabel}. Di Samsung/Android, matikan Dolby Atmos atau SoundAlive untuk memangkas latensi headset & USB OTG.",
+                    fontSize = 11.sp,
+                    color = MixDeckColors.AccentAmber
+                )
             }
         }
     }

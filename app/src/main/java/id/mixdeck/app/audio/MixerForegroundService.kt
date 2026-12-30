@@ -252,7 +252,7 @@ class MixerForegroundService : Service() {
             captureThread = Thread({
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
                 if (useFloat) {
-                    val buf = FloatArray(1024)
+                    val buf = FloatArray(512)
                     while (captureRunning) {
                         val read = record.read(buf, 0, buf.size, AudioRecord.READ_BLOCKING)
                         if (read > 0) {
@@ -262,8 +262,8 @@ class MixerForegroundService : Service() {
                         }
                     }
                 } else {
-                    val shortBuf = ShortArray(1024)
-                    val floatBuf = FloatArray(1024)
+                    val shortBuf = ShortArray(512)
+                    val floatBuf = FloatArray(512)
                     val inv = 1f / 32768f
                     while (captureRunning) {
                         val read = record.read(shortBuf, 0, shortBuf.size, AudioRecord.READ_BLOCKING)
@@ -304,20 +304,20 @@ class MixerForegroundService : Service() {
                 sampleRate,
                 AudioFormat.CHANNEL_IN_STEREO,
                 encoding
-            ).coerceAtLeast(4096)
+            ).coerceAtLeast(2048)
 
-            val record = AudioRecord.Builder()
-                .setAudioFormat(audioFormat)
-                .setBufferSizeInBytes(minBuf * 2)
-                .setAudioPlaybackCaptureConfig(captureConfig)
-                .build()
-
-            if (record.state == AudioRecord.STATE_INITIALIZED) {
-                record
-            } else {
+            for (bufBytes in intArrayOf(minBuf, minBuf * 2)) {
+                val record = AudioRecord.Builder()
+                    .setAudioFormat(audioFormat)
+                    .setBufferSizeInBytes(bufBytes)
+                    .setAudioPlaybackCaptureConfig(captureConfig)
+                    .build()
+                if (record.state == AudioRecord.STATE_INITIALIZED) {
+                    return record
+                }
                 record.release()
-                null
             }
+            null
         } catch (_: Throwable) {
             null
         }

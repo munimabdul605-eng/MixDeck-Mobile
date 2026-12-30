@@ -259,6 +259,16 @@
               <button id="btn-audio-mic" type="button" class="btn-secondary">Aktifkan Izin Mic</button>
               <button id="btn-audio-mon" type="button" class="btn-secondary" aria-pressed="false">Monitor: OFF</button>
             </div>
+            <div class="device-select-group">
+              <label for="select-latency-mode">Mode Buffer / Latensi Browser</label>
+              <select id="select-latency-mode">
+                <option value="ultra">Ultra (0ms Hint)</option>
+                <option value="interactive">Interactive (Rendah)</option>
+                <option value="balanced">Balanced (Seimbang)</option>
+                <option value="playback">Safe (Playback)</option>
+              </select>
+            </div>
+            <p id="audio-diag-line" class="hint-text">Nyalakan engine untuk membaca sample rate hardware, mode AudioWorklet, dan latensi browser. Di HP Android, Chrome menambahkan delay pipeline mic USB OTG; gunakan Android APK untuk monitor live terendah.</p>
           </div>
 
           <div class="surface-card">

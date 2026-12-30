@@ -48,12 +48,25 @@ void AudioEngine::stop() {
     closeStreamsLocked();
 }
 
+void AudioEngine::setDefaultAudioValues(int32_t sampleRate, int32_t framesPerBurst) {
+    oboe::DefaultStreamValues::SampleRate = std::max(8000, std::min(192000, sampleRate));
+    oboe::DefaultStreamValues::FramesPerBurst = std::max(32, std::min(4096, framesPerBurst));
+}
+
+void AudioEngine::setBufferProfile(int32_t profile) {
+    int32_t clamped = std::max(0, std::min(4, profile));
+    bufferProfile_.store(clamped);
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (running_.load() && outStream_) {
+        applyBufferProfileLocked();
+    }
+}
+
 void AudioEngine::setMicPermissionGranted(bool granted) {
     bool prev = micPermissionGranted_.exchange(granted);
     if (prev != granted && running_.load()) {
         std::lock_guard<std::mutex> lock(streamMutex_);
-        closeStreamsLocked();
-        openStreamsLocked();
+        reopenStreamsLocked();
     }
 }
 
@@ -61,8 +74,7 @@ void AudioEngine::setInputDeviceId(int32_t deviceId) {
     int32_t prev = inputDeviceId_.exchange(deviceId);
     if (prev != deviceId && running_.load() && micPermissionGranted_.load()) {
         std::lock_guard<std::mutex> lock(streamMutex_);
-        closeStreamsLocked();
-        openStreamsLocked();
+        reopenStreamsLocked();
     }
 }
 
@@ -70,8 +82,7 @@ void AudioEngine::setOutputDeviceId(int32_t deviceId) {
     int32_t prev = outputDeviceId_.exchange(deviceId);
     if (prev != deviceId && running_.load()) {
         std::lock_guard<std::mutex> lock(streamMutex_);
-        closeStreamsLocked();
-        openStreamsLocked();
+        reopenStreamsLocked();
     }
 }
 
@@ -79,26 +90,82 @@ void AudioEngine::setOutputBluetoothMode(bool isBluetooth) {
     bool prev = outputBluetoothMode_.exchange(isBluetooth);
     if (prev != isBluetooth && running_.load()) {
         std::lock_guard<std::mutex> lock(streamMutex_);
-        closeStreamsLocked();
-        openStreamsLocked();
+        reopenStreamsLocked();
+    }
+}
+
+void AudioEngine::setOutputRoute(int32_t deviceId, bool isBluetooth) {
+    int32_t prevDev = outputDeviceId_.exchange(deviceId);
+    bool prevBt = outputBluetoothMode_.exchange(isBluetooth);
+    if ((prevDev != deviceId || prevBt != isBluetooth) && running_.load()) {
+        std::lock_guard<std::mutex> lock(streamMutex_);
+        reopenStreamsLocked();
+    }
+}
+
+void AudioEngine::reopenStreamsLocked() {
+    restarting_.store(true);
+    closeStreamsLocked();
+    if (!openStreamsLocked()) {
+        running_.store(false);
+    }
+    restarting_.store(false);
+}
+
+void AudioEngine::applyBufferProfileLocked() {
+    int32_t sr = std::max(8000, sampleRate_.load());
+    if (outStream_) {
+        int32_t outBurst = std::max(32, outStream_->getFramesPerBurst());
+        int32_t outCap = std::max(outBurst, outStream_->getBufferCapacityInFrames());
+        int32_t targetBuf = computeTargetBufferFrames(
+            outBurst, outCap, bufferProfile_.load(), outputBluetoothMode_.load());
+        outStream_->setBufferSizeInFrames(targetBuf);
+        int32_t actualOutBuf = std::max(1, outStream_->getBufferSizeInFrames());
+        bufferSizeFrames_.store(actualOutBuf);
+        bufferCapacityFrames_.store(outCap);
+        auto lat = outStream_->calculateLatencyMillis();
+        if (lat && lat.value() > 0.0) {
+            measuredLatencyMs_.store(static_cast<float>(lat.value()));
+        } else {
+            measuredLatencyMs_.store(
+                (static_cast<float>(actualOutBuf) / static_cast<float>(sr)) * 1000.0f);
+        }
+    }
+    if (inStream_) {
+        int32_t inBurst = std::max(32, inStream_->getFramesPerBurst());
+        int32_t inCap = std::max(inBurst, inStream_->getBufferCapacityInFrames());
+        int32_t inTarget = std::min(inCap, std::max(inBurst * 2, 128));
+        inStream_->setBufferSizeInFrames(inTarget);
+        inputBufferFrames_.store(std::max(0, inStream_->getBufferSizeInFrames()));
     }
 }
 
 bool AudioEngine::openStreamsLocked() {
     const bool btMode = outputBluetoothMode_.load();
-    oboe::AudioStreamBuilder outBuilder;
-    outBuilder.setDirection(oboe::Direction::Output)
-        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-        ->setSharingMode(btMode ? oboe::SharingMode::Shared : oboe::SharingMode::Exclusive)
-        ->setFormat(oboe::AudioFormat::Float)
-        ->setChannelCount(oboe::ChannelCount::Stereo)
-        ->setDataCallback(this)
-        ->setErrorCallback(this);
+    const int32_t outId = outputDeviceId_.load();
 
-    int32_t outId = outputDeviceId_.load();
-    if (outId > 0) outBuilder.setDeviceId(outId);
+    auto openOutputWith = [&](oboe::SharingMode sharing) -> oboe::Result {
+        oboe::AudioStreamBuilder outBuilder;
+        outBuilder.setDirection(oboe::Direction::Output)
+            ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+            ->setSharingMode(sharing)
+            ->setUsage(oboe::Usage::Game)
+            ->setFormat(oboe::AudioFormat::Float)
+            ->setFormatConversionAllowed(true)
+            ->setChannelCount(oboe::ChannelCount::Stereo)
+            ->setChannelConversionAllowed(true)
+            ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Fastest)
+            ->setDataCallback(this)
+            ->setErrorCallback(this);
+        if (outId > 0) outBuilder.setDeviceId(outId);
+        return outBuilder.openStream(outStream_);
+    };
 
-    oboe::Result res = outBuilder.openStream(outStream_);
+    oboe::Result res = openOutputWith(btMode ? oboe::SharingMode::Shared : oboe::SharingMode::Exclusive);
+    if ((res != oboe::Result::OK || !outStream_) && !btMode) {
+        outStream_.reset();
+        res = openOutputWith(oboe::SharingMode::Shared);
+    }
     if (res != oboe::Result::OK || !outStream_) {
         outStream_.reset();
         return false;
@@ -107,35 +174,62 @@ bool AudioEngine::openStreamsLocked() {
     int32_t actualSr = outStream_->getSampleRate();
     int32_t burst = std::max(32, outStream_->getFramesPerBurst());
     int32_t cap = std::max(burst, outStream_->getBufferCapacityInFrames());
-    int32_t desired = btMode ? std::max(burst * 4, 512) : std::max(burst * 2, 128);
-    int32_t targetBuf = std::min(cap, desired);
-    outStream_->setBufferSizeInFrames(targetBuf);
     sampleRate_.store(actualSr);
     framesPerBurst_.store(burst);
-    measuredLatencyMs_.store(
-        (static_cast<float>(outStream_->getBufferSizeInFrames()) / static_cast<float>(actualSr)) * 1000.0f);
+    bufferCapacityFrames_.store(cap);
+    audioApiCode_.store(static_cast<int32_t>(outStream_->getAudioApi()));
+    perfModeCode_.store(static_cast<int32_t>(outStream_->getPerformanceMode()));
+    sharingModeCode_.store(static_cast<int32_t>(outStream_->getSharingMode()));
+    applyBufferProfileLocked();
     prepareDsp(actualSr);
 
-    inputPrimed_.store(false);
+    inputPrimeCallbacksLeft_.store(6);
     latencyPollCounter_ = 0;
 
     if (micPermissionGranted_.load()) {
-        oboe::AudioStreamBuilder inBuilder;
-        inBuilder.setDirection(oboe::Direction::Input)
-            ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-            ->setSharingMode(oboe::SharingMode::Exclusive)
-            ->setFormat(oboe::AudioFormat::Float)
-            ->setChannelCount(oboe::ChannelCount::Mono)
-            ->setSampleRate(actualSr)
-            ->setInputPreset(oboe::InputPreset::VoicePerformance)
-            ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium);
+        const int32_t inId = inputDeviceId_.load();
+        auto openInputWith = [&](oboe::InputPreset preset, oboe::SharingMode sharing) -> oboe::Result {
+            oboe::AudioStreamBuilder inBuilder;
+            inBuilder.setDirection(oboe::Direction::Input)
+                ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+                ->setSharingMode(sharing)
+                ->setFormat(oboe::AudioFormat::Float)
+                ->setFormatConversionAllowed(true)
+                ->setChannelCount(oboe::ChannelCount::Mono)
+                ->setChannelConversionAllowed(true)
+                ->setSampleRate(actualSr)
+                ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Fastest)
+                ->setInputPreset(preset);
+            if (inId > 0) inBuilder.setDeviceId(inId);
+            return inBuilder.openStream(inStream_);
+        };
 
-        int32_t inId = inputDeviceId_.load();
-        if (inId > 0) inBuilder.setDeviceId(inId);
-
-        if (inBuilder.openStream(inStream_) != oboe::Result::OK || !inStream_) {
+        oboe::Result inRes = openInputWith(oboe::InputPreset::Unprocessed, oboe::SharingMode::Exclusive);
+        if (inRes != oboe::Result::OK || !inStream_) {
             inStream_.reset();
+            inRes = openInputWith(oboe::InputPreset::VoicePerformance, oboe::SharingMode::Exclusive);
         }
+        if (inRes != oboe::Result::OK || !inStream_) {
+            inStream_.reset();
+            inRes = openInputWith(oboe::InputPreset::VoicePerformance, oboe::SharingMode::Shared);
+        }
+        if (inRes != oboe::Result::OK || !inStream_) {
+            inStream_.reset();
+            inputBufferFrames_.store(0);
+            inputLatencyMs_.store(0.0f);
+        } else {
+            int32_t inBurst = std::max(32, inStream_->getFramesPerBurst());
+            int32_t inCap = std::max(inBurst, inStream_->getBufferCapacityInFrames());
+            int32_t inTarget = std::min(inCap, std::max(inBurst * 2, 128));
+            inStream_->setBufferSizeInFrames(inTarget);
+            int32_t actualInBuf = std::max(0, inStream_->getBufferSizeInFrames());
+            inputBufferFrames_.store(actualInBuf);
+            inputLatencyMs_.store(
+                (static_cast<float>(actualInBuf) / static_cast<float>(actualSr)) * 1000.0f);
+        }
+    } else {
+        inputBufferFrames_.store(0);
+        inputLatencyMs_.store(0.0f);
     }
 
     // Start output BEFORE input so the input ring never fills a stale backlog before playback runs.
@@ -148,6 +242,8 @@ bool AudioEngine::openStreamsLocked() {
         if (inStream_->requestStart() != oboe::Result::OK) {
             inStream_->close();
             inStream_.reset();
+            inputBufferFrames_.store(0);
+            inputLatencyMs_.store(0.0f);
         }
     }
 
@@ -176,8 +272,7 @@ void AudioEngine::onErrorAfterClose(oboe::AudioStream* oboeStream, oboe::Result 
     (void)oboeStream;
     if (error == oboe::Result::ErrorDisconnected && running_.load()) {
         std::lock_guard<std::mutex> lock(streamMutex_);
-        closeStreamsLocked();
-        openStreamsLocked();
+        reopenStreamsLocked();
     } else {
         running_.store(false);
     }
@@ -196,9 +291,18 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         auto xruns = oboeStream->getXRunCount();
         if (xruns) xrunCount_.store(xruns.value());
         if ((++latencyPollCounter_ & 15) == 0) {
+            bufferSizeFrames_.store(std::max(0, oboeStream->getBufferSizeInFrames()));
             auto lat = oboeStream->calculateLatencyMillis();
             if (lat && lat.value() > 0.0) {
                 measuredLatencyMs_.store(static_cast<float>(lat.value()));
+            }
+            if (inStream_) {
+                auto inLat = inStream_->calculateLatencyMillis();
+                if (inLat && inLat.value() > 0.0) {
+                    inputLatencyMs_.store(static_cast<float>(inLat.value()));
+                }
+            } else {
+                inputLatencyMs_.store(0.0f);
             }
         }
     }
@@ -210,8 +314,14 @@ void AudioEngine::processChunk(float* outInterleaved, int32_t numFrames) {
     std::fill(micMonoBuf_.begin(), micMonoBuf_.begin() + numFrames, 0.0f);
     if (inStream_ && micPermissionGranted_.load()) {
         auto avail = inStream_->getAvailableFrames();
-        bool firstPrime = !inputPrimed_.exchange(true);
-        if (avail && (firstPrime || avail.value() > numFrames * 2)) {
+        int32_t primeLeft = inputPrimeCallbacksLeft_.load(std::memory_order_relaxed);
+        bool priming = false;
+        if (primeLeft > 0) {
+            inputPrimeCallbacksLeft_.store(primeLeft - 1, std::memory_order_relaxed);
+            priming = true;
+        }
+        const int32_t maxSlack = priming ? 0 : std::min(numFrames / 2, 192);
+        if (avail && avail.value() > numFrames + maxSlack) {
             int32_t excess = avail.value() - numFrames;
             int drains = 0;
             while (excess > 0 && drains < 8) {
@@ -486,7 +596,7 @@ void AudioEngine::clearAppCapture() {
 }
 
 void AudioEngine::fillTelemetry(float* out, int length) {
-    // Expected layout: 6 channels * 9 floats = 54 floats, plus 9 global floats = 63 floats
+    // Expected layout: 6 channels * 9 floats = 54 floats, 9 core globals (54..62), 7 diagnostics (63..69)
     if (!out || length < 63) return;
     for (int c = 0; c < kNumChannels; ++c) {
         int base = c * 9;
@@ -507,7 +617,7 @@ void AudioEngine::fillTelemetry(float* out, int length) {
     if (estLat <= 0.01f) {
         estLat = (static_cast<float>(burst) / static_cast<float>(sr)) * 1000.0f;
     }
-    out[54] = running_.load() ? 1.0f : 0.0f;
+    out[54] = (running_.load() || restarting_.load()) ? 1.0f : 0.0f;
     out[55] = static_cast<float>(sr);
     out[56] = static_cast<float>(burst);
     out[57] = estLat;
@@ -516,6 +626,15 @@ void AudioEngine::fillTelemetry(float* out, int length) {
     out[60] = bgmPlayer_.getDurationSec();
     out[61] = bgmPlayer_.isPlaying() ? 1.0f : 0.0f;
     out[62] = appCaptureRing_.isActive() ? 1.0f : 0.0f;
+    if (length >= 70) {
+        out[63] = static_cast<float>(bufferSizeFrames_.load());
+        out[64] = static_cast<float>(bufferCapacityFrames_.load());
+        out[65] = inputLatencyMs_.load();
+        out[66] = static_cast<float>(audioApiCode_.load());
+        out[67] = static_cast<float>(perfModeCode_.load());
+        out[68] = static_cast<float>(sharingModeCode_.load());
+        out[69] = static_cast<float>(inputBufferFrames_.load());
+    }
 }
 
 } // namespace mixdeck

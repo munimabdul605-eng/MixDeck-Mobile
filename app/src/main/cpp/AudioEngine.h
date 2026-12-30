@@ -63,9 +63,12 @@ public:
 
     void setMicPermissionGranted(bool granted);
     void setMicMonitorEnabled(bool enabled) { micMonitorEnabled_.store(enabled); }
+    void setDefaultAudioValues(int32_t sampleRate, int32_t framesPerBurst);
+    void setBufferProfile(int32_t profile);
     void setInputDeviceId(int32_t deviceId);
     void setOutputDeviceId(int32_t deviceId);
     void setOutputBluetoothMode(bool isBluetooth);
+    void setOutputRoute(int32_t deviceId, bool isBluetooth);
 
     // Channel DSP & Strip setters
     void setChannelGain(int ch, float db);
@@ -104,7 +107,7 @@ public:
     void pushAppCapturePcm(const float* pcm, size_t count);
     void clearAppCapture();
 
-    // Telemetry snapshot (packs 63 floats into caller array)
+    // Telemetry snapshot (packs 70 floats into caller array; 0..62 core + 63..69 diagnostics)
     void fillTelemetry(float* out, int length);
     uint64_t getActivePadsMask() const { return sampleEngine_.getActivePadsMask(); }
 
@@ -116,6 +119,8 @@ public:
 private:
     bool openStreamsLocked();
     void closeStreamsLocked();
+    void reopenStreamsLocked();
+    void applyBufferProfileLocked();
     void prepareDsp(int sampleRate);
     void processChunk(float* outInterleaved, int32_t numFrames);
 
@@ -124,17 +129,26 @@ private:
     std::shared_ptr<oboe::AudioStream> inStream_;
 
     std::atomic<bool> running_{false};
+    std::atomic<bool> restarting_{false};
     std::atomic<bool> micPermissionGranted_{false};
     std::atomic<bool> micMonitorEnabled_{false};
     std::atomic<int32_t> inputDeviceId_{0};
     std::atomic<int32_t> outputDeviceId_{0};
     std::atomic<bool> outputBluetoothMode_{false};
+    std::atomic<int32_t> bufferProfile_{0};
 
     std::atomic<int32_t> sampleRate_{48000};
     std::atomic<int32_t> framesPerBurst_{192};
+    std::atomic<int32_t> bufferSizeFrames_{0};
+    std::atomic<int32_t> bufferCapacityFrames_{0};
+    std::atomic<int32_t> inputBufferFrames_{0};
     std::atomic<int32_t> xrunCount_{0};
     std::atomic<float> measuredLatencyMs_{0.0f};
-    std::atomic<bool> inputPrimed_{false};
+    std::atomic<float> inputLatencyMs_{0.0f};
+    std::atomic<int32_t> audioApiCode_{0};
+    std::atomic<int32_t> perfModeCode_{0};
+    std::atomic<int32_t> sharingModeCode_{1};
+    std::atomic<int32_t> inputPrimeCallbacksLeft_{0};
     int32_t latencyPollCounter_ = 0;
     float paramSmoothCoeff_ = 0.996f;
     float smMasterGain_ = 1.0f;

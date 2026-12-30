@@ -52,9 +52,27 @@ Java_id_mixdeck_app_audio_NativeAudioBridge_setOutputDevice(
 }
 
 JNIEXPORT void JNICALL
+Java_id_mixdeck_app_audio_NativeAudioBridge_setDefaultAudioValues(
+    JNIEnv*, jobject, jint sampleRate, jint framesPerBurst) {
+    engine().setDefaultAudioValues(sampleRate, framesPerBurst);
+}
+
+JNIEXPORT void JNICALL
+Java_id_mixdeck_app_audio_NativeAudioBridge_setBufferProfile(
+    JNIEnv*, jobject, jint profile) {
+    engine().setBufferProfile(profile);
+}
+
+JNIEXPORT void JNICALL
 Java_id_mixdeck_app_audio_NativeAudioBridge_setOutputBluetoothMode(
     JNIEnv*, jobject, jboolean isBluetooth) {
     engine().setOutputBluetoothMode(isBluetooth == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_id_mixdeck_app_audio_NativeAudioBridge_setOutputRoute(
+    JNIEnv*, jobject, jint deviceId, jboolean isBluetooth) {
+    engine().setOutputRoute(deviceId, isBluetooth == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL

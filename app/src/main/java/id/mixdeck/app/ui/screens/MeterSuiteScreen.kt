@@ -222,8 +222,19 @@ private fun MasterMeterCard(
                         if (telemetry.isRunning) "${telemetry.sampleRate} Hz" else "--"
                     )
                     TelemetryRow(
-                        "Burst / Latency",
-                        if (telemetry.isRunning) "${telemetry.framesPerBurst}f / ${"%.1f".format(telemetry.estimatedLatencyMs)} ms" else "--"
+                        "Audio Path",
+                        if (telemetry.isRunning) "${telemetry.audioApiLabel} / ${telemetry.sharingLabel} / ${telemetry.performanceLabel}" else "--"
+                    )
+                    TelemetryRow(
+                        "Buffer / Burst",
+                        if (telemetry.isRunning) "${telemetry.bufferSizeFrames}f / ${telemetry.framesPerBurst}f" else "--"
+                    )
+                    TelemetryRow(
+                        "Out / In Lat",
+                        if (telemetry.isRunning) {
+                            val inStr = if (telemetry.inputLatencyMs > 0f) "${"%.1f".format(telemetry.inputLatencyMs)} ms" else "--"
+                            "${"%.1f".format(telemetry.estimatedLatencyMs)} ms / $inStr"
+                        } else "--"
                     )
                     TelemetryRow(
                         "XRuns / App Cap",

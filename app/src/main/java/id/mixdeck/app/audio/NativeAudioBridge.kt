@@ -7,9 +7,12 @@ interface AudioEngineGateway {
 
     fun setMicPermissionGranted(granted: Boolean)
     fun setMicMonitorEnabled(enabled: Boolean)
+    fun setDefaultAudioValues(sampleRate: Int, framesPerBurst: Int)
+    fun setBufferProfile(profile: Int)
     fun setInputDevice(deviceId: Int)
     fun setOutputDevice(deviceId: Int)
     fun setOutputBluetoothMode(isBluetooth: Boolean)
+    fun setOutputRoute(deviceId: Int, isBluetooth: Boolean)
 
     fun setChannelGain(ch: Int, db: Float)
     fun setChannelFader(ch: Int, db: Float)
@@ -60,9 +63,12 @@ object NativeAudioBridge {
 
     external fun setMicPermissionGranted(granted: Boolean)
     external fun setMicMonitorEnabled(enabled: Boolean)
+    external fun setDefaultAudioValues(sampleRate: Int, framesPerBurst: Int)
+    external fun setBufferProfile(profile: Int)
     external fun setInputDevice(deviceId: Int)
     external fun setOutputDevice(deviceId: Int)
     external fun setOutputBluetoothMode(isBluetooth: Boolean)
+    external fun setOutputRoute(deviceId: Int, isBluetooth: Boolean)
 
     external fun setChannelGain(ch: Int, db: Float)
     external fun setChannelFader(ch: Int, db: Float)
@@ -109,9 +115,14 @@ object NativeAudioEngineGateway : AudioEngineGateway {
 
     override fun setMicPermissionGranted(granted: Boolean) = NativeAudioBridge.setMicPermissionGranted(granted)
     override fun setMicMonitorEnabled(enabled: Boolean) = NativeAudioBridge.setMicMonitorEnabled(enabled)
+    override fun setDefaultAudioValues(sampleRate: Int, framesPerBurst: Int) =
+        NativeAudioBridge.setDefaultAudioValues(sampleRate, framesPerBurst)
+    override fun setBufferProfile(profile: Int) = NativeAudioBridge.setBufferProfile(profile)
     override fun setInputDevice(deviceId: Int) = NativeAudioBridge.setInputDevice(deviceId)
     override fun setOutputDevice(deviceId: Int) = NativeAudioBridge.setOutputDevice(deviceId)
     override fun setOutputBluetoothMode(isBluetooth: Boolean) = NativeAudioBridge.setOutputBluetoothMode(isBluetooth)
+    override fun setOutputRoute(deviceId: Int, isBluetooth: Boolean) =
+        NativeAudioBridge.setOutputRoute(deviceId, isBluetooth)
 
     override fun setChannelGain(ch: Int, db: Float) = NativeAudioBridge.setChannelGain(ch, db)
     override fun setChannelFader(ch: Int, db: Float) = NativeAudioBridge.setChannelFader(ch, db)

@@ -253,18 +253,42 @@ export class ChannelEq {
   }
 
   setFilter(hpfEnabled, hpfFreq, lpfEnabled, lpfFreq) {
-    this.hpfEnabled = Boolean(hpfEnabled);
-    this.hpfFreq = clampFloat(hpfFreq, 20.0, 500.0);
-    this.lpfEnabled = Boolean(lpfEnabled);
-    this.lpfFreq = clampFloat(lpfFreq, 2000.0, 20000.0);
+    const nextHpfOn = Boolean(hpfEnabled);
+    const nextHpfFreq = clampFloat(hpfFreq, 20.0, 500.0);
+    const nextLpfOn = Boolean(lpfEnabled);
+    const nextLpfFreq = clampFloat(lpfFreq, 2000.0, 20000.0);
+    if (
+      nextHpfOn === this.hpfEnabled &&
+      Math.abs(nextHpfFreq - this.hpfFreq) < 1e-4 &&
+      nextLpfOn === this.lpfEnabled &&
+      Math.abs(nextLpfFreq - this.lpfFreq) < 1e-4
+    ) {
+      return;
+    }
+    this.hpfEnabled = nextHpfOn;
+    this.hpfFreq = nextHpfFreq;
+    this.lpfEnabled = nextLpfOn;
+    this.lpfFreq = nextLpfFreq;
     this.updateFilterCoeffs();
   }
 
   setEq(enabled, lowDb, midDb, highDb) {
-    this.eqEnabled = Boolean(enabled);
-    this.lowDb = clampFloat(lowDb, -12.0, 12.0);
-    this.midDb = clampFloat(midDb, -12.0, 12.0);
-    this.highDb = clampFloat(highDb, -12.0, 12.0);
+    const nextEnabled = Boolean(enabled);
+    const nextLow = clampFloat(lowDb, -12.0, 12.0);
+    const nextMid = clampFloat(midDb, -12.0, 12.0);
+    const nextHigh = clampFloat(highDb, -12.0, 12.0);
+    if (
+      nextEnabled === this.eqEnabled &&
+      Math.abs(nextLow - this.lowDb) < 1e-4 &&
+      Math.abs(nextMid - this.midDb) < 1e-4 &&
+      Math.abs(nextHigh - this.highDb) < 1e-4
+    ) {
+      return;
+    }
+    this.eqEnabled = nextEnabled;
+    this.lowDb = nextLow;
+    this.midDb = nextMid;
+    this.highDb = nextHigh;
     this.updateEqCoeffs();
   }
 
